@@ -20,6 +20,7 @@ using AwsWrapperDataProvider.Driver.HostInfo;
 using AwsWrapperDataProvider.Driver.Plugins;
 using AwsWrapperDataProvider.Driver.Plugins.ConnectionLifetime;
 using AwsWrapperDataProvider.Driver.Plugins.ConnectionLifetime.Exceptions;
+using AwsWrapperDataProvider.Driver.Plugins.Failover.Exceptions;
 using AwsWrapperDataProvider.Driver.Utils;
 using Moq;
 
@@ -97,6 +98,45 @@ public class ConnectionLifetimePluginTests
         Assert.Throws<ArgumentException>(() => new ConnectionLifetimePlugin(this.mockPluginService.Object, props));
     }
 
+    [Theory]
+    [Trait("Category", "Unit")]
+    [InlineData("1", 1)]
+    [InlineData("1000", 1000)]
+    [InlineData(" 250 ", 250)]
+    public async Task Constructor_WithValidLifetime_ExpiresExactlyAtParsedValue(string configured, long expectedMs)
+    {
+        Dictionary<string, string> props = Props("close");
+        props[PropertyDefinition.ConnectionLifetimeMs.Name] = configured;
+        ConnectionLifetimePlugin plugin = new(this.mockPluginService.Object, props, this.timeProvider);
+        await this.OpenInitialConnection(plugin);
+
+        this.timeProvider.AdvanceMs(expectedMs - 1);
+        Assert.Equal(1, await plugin.Execute(this.currentConnection!, NetworkMethod, this.PendingCall));
+
+        this.timeProvider.AdvanceMs(1);
+        await Assert.ThrowsAsync<ConnectionLifetimeExpiredException>(
+            () => plugin.Execute(this.currentConnection!, NetworkMethod, this.PendingCall));
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public void Exceptions_ShareLifetimeBaseAndDoNotExtendFailover()
+    {
+        DbException[] exceptions =
+        [
+            new ConnectionLifetimeExpiredException(),
+            new ConnectionLifetimeSuccessException(),
+            new ConnectionLifetimeFailedException(new InvalidOperationException("cause")),
+        ];
+
+        Assert.Equal(new[] { "08003", "08S02", "08001" }, exceptions.Select(exception => exception.SqlState));
+        Assert.All(exceptions, exception =>
+        {
+            Assert.IsAssignableFrom<ConnectionLifetimeException>(exception);
+            Assert.IsNotAssignableFrom<FailoverException>(exception);
+        });
+    }
+
     [Fact]
     [Trait("Category", "Unit")]
     public void Factory_WithMissingLifetime_Throws()
@@ -108,17 +148,40 @@ public class ConnectionLifetimePluginTests
 
     [Fact]
     [Trait("Category", "Unit")]
-    public void SubscribedMethods_ExcludeLifecycleAndLocalCalls()
+    public void SubscribedMethods_AreExactlyTheNetworkBoundMethods()
     {
         ConnectionLifetimePlugin plugin = this.CreatePlugin("close");
+        HashSet<string> expected =
+        [
+            "DbConnection.Open",
+            "DbConnection.OpenAsync",
+            "DbConnection.BeginDbTransaction",
+            "DbConnection.BeginDbTransactionAsync",
+            "DbCommand.ExecuteNonQuery",
+            "DbCommand.ExecuteNonQueryAsync",
+            "DbCommand.ExecuteReader",
+            "DbCommand.ExecuteReaderAsync",
+            "DbCommand.ExecuteScalar",
+            "DbCommand.ExecuteScalarAsync",
+            "DbBatch.ExecuteNonQuery",
+            "DbBatch.ExecuteNonQueryAsync",
+            "DbBatch.ExecuteReader",
+            "DbBatch.ExecuteReaderAsync",
+            "DbBatch.ExecuteScalar",
+            "DbBatch.ExecuteScalarAsync",
+            "DbDataReader.Read",
+            "DbDataReader.ReadAsync",
+            "DbDataReader.NextResult",
+            "DbDataReader.NextResultAsync",
+            "DbTransaction.Commit",
+            "DbTransaction.CommitAsync",
+            "DbTransaction.Rollback",
+            "DbTransaction.RollbackAsync",
+        ];
 
-        Assert.Contains(NetworkMethod, plugin.SubscribedMethods);
-        Assert.Contains("DbConnection.Open", plugin.SubscribedMethods);
-        Assert.DoesNotContain("DbConnection.Close", plugin.SubscribedMethods);
-        Assert.DoesNotContain("DbConnection.CloseAsync", plugin.SubscribedMethods);
-        Assert.DoesNotContain("DbConnection.CreateCommand", plugin.SubscribedMethods);
-        Assert.DoesNotContain("DbConnection.ChangeDatabase", plugin.SubscribedMethods);
-        Assert.DoesNotContain("DbConnection.GetSchema", plugin.SubscribedMethods);
+        Assert.True(
+            expected.SetEquals(plugin.SubscribedMethods),
+            $"Unexpected subscribed methods: {string.Join(", ", plugin.SubscribedMethods.Order())}");
     }
 
     [Fact]
@@ -150,10 +213,10 @@ public class ConnectionLifetimePluginTests
         await this.OpenInitialConnection(plugin);
         this.timeProvider.AdvanceMs(LifetimeMs);
 
-        ConnectionLifetimeException exception = await Assert.ThrowsAsync<ConnectionLifetimeException>(
+        ConnectionLifetimeExpiredException exception = await Assert.ThrowsAsync<ConnectionLifetimeExpiredException>(
             () => plugin.Execute(this.currentConnection!, NetworkMethod, this.PendingCall));
 
-        Assert.Equal(typeof(ConnectionLifetimeException), exception.GetType());
+        Assert.Null(exception.InnerException);
         Assert.Equal("08003", exception.SqlState);
         Assert.Equal("08003", ((DbException)exception).SqlState);
         Assert.Equal(0, this.pendingCallCount);
@@ -161,6 +224,23 @@ public class ConnectionLifetimePluginTests
         this.mockPluginService.Verify(
             x => x.OpenConnection(It.IsAny<HostSpec>(), It.IsAny<Dictionary<string, string>>(), It.IsAny<IConnectionPlugin?>(), It.IsAny<bool>()),
             Times.Never);
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task Execute_CloseActionCloseFails_AttachesCloseFailureAsCause()
+    {
+        ConnectionLifetimePlugin plugin = this.CreatePlugin("close");
+        await this.OpenInitialConnection(plugin);
+        this.timeProvider.AdvanceMs(LifetimeMs);
+        InvalidOperationException closeFailure = new("close failed");
+        this.mockInitialConnection.Setup(x => x.CloseAsync()).ThrowsAsync(closeFailure);
+
+        ConnectionLifetimeExpiredException exception = await Assert.ThrowsAsync<ConnectionLifetimeExpiredException>(
+            () => plugin.Execute(this.currentConnection!, NetworkMethod, this.PendingCall));
+
+        Assert.Same(closeFailure, exception.InnerException);
+        Assert.Equal(0, this.pendingCallCount);
     }
 
     [Theory]
@@ -173,7 +253,7 @@ public class ConnectionLifetimePluginTests
         await this.OpenInitialConnection(plugin);
         this.timeProvider.AdvanceMs(LifetimeMs);
 
-        await Assert.ThrowsAsync<ConnectionLifetimeException>(
+        await Assert.ThrowsAsync<ConnectionLifetimeExpiredException>(
             () => plugin.Execute(this.currentConnection!, NetworkMethod, this.PendingCall));
 
         this.mockInitialConnection.Verify(x => x.CloseAsync(), Times.Once);
@@ -186,12 +266,12 @@ public class ConnectionLifetimePluginTests
         ConnectionLifetimePlugin plugin = this.CreatePlugin("close");
         await this.OpenInitialConnection(plugin);
         this.timeProvider.AdvanceMs(LifetimeMs);
-        await Assert.ThrowsAsync<ConnectionLifetimeException>(
+        await Assert.ThrowsAsync<ConnectionLifetimeExpiredException>(
             () => plugin.Execute(this.currentConnection!, NetworkMethod, this.PendingCall));
 
         // The plugin closed the connection, so it now reports Closed; the lifetime error still wins.
         this.mockInitialConnection.SetupGet(x => x.State).Returns(ConnectionState.Closed);
-        ConnectionLifetimeException exception = await Assert.ThrowsAsync<ConnectionLifetimeException>(
+        ConnectionLifetimeExpiredException exception = await Assert.ThrowsAsync<ConnectionLifetimeExpiredException>(
             () => plugin.Execute(this.currentConnection!, "DbCommand.ExecuteReaderAsync", this.PendingCall));
 
         Assert.Equal("08003", exception.SqlState);
@@ -217,7 +297,7 @@ public class ConnectionLifetimePluginTests
         Assert.Equal(1, await plugin.Execute(this.currentConnection!, NetworkMethod, this.PendingCall));
 
         this.timeProvider.AdvanceMs(1);
-        await Assert.ThrowsAsync<ConnectionLifetimeException>(
+        await Assert.ThrowsAsync<ConnectionLifetimeExpiredException>(
             () => plugin.Execute(this.currentConnection!, NetworkMethod, this.PendingCall));
         Assert.Equal(1, this.pendingCallCount);
     }
@@ -292,7 +372,11 @@ public class ConnectionLifetimePluginTests
     [Trait("Category", "Unit")]
     public async Task Execute_ReconnectAction_ReconnectsToOriginalHostAndFailsPendingCall()
     {
-        ConnectionLifetimePlugin plugin = this.CreatePlugin("Reconnect");
+        Dictionary<string, string> props = Props("Reconnect");
+        props[PropertyDefinition.Host.Name] = this.originalHostSpec.Host;
+        props[PropertyDefinition.User.Name] = "<username>";
+        Dictionary<string, string> expectedProps = new(props);
+        ConnectionLifetimePlugin plugin = new(this.mockPluginService.Object, props, this.timeProvider);
         await this.OpenInitialConnection(plugin);
         this.timeProvider.AdvanceMs(LifetimeMs);
 
@@ -302,7 +386,13 @@ public class ConnectionLifetimePluginTests
         Assert.Equal("08S02", exception.SqlState);
         Assert.Equal(0, this.pendingCallCount);
         this.mockPluginService.Verify(
-            x => x.OpenConnection(this.originalHostSpec, It.IsAny<Dictionary<string, string>>(), plugin, It.IsAny<bool>()),
+            x => x.OpenConnection(
+                this.originalHostSpec,
+                It.Is<Dictionary<string, string>>(passed => ReferenceEquals(passed, props)
+                    && passed.Count == expectedProps.Count
+                    && !passed.Except(expectedProps).Any()),
+                plugin,
+                It.IsAny<bool>()),
             Times.Once);
         this.mockPluginService.Verify(
             x => x.SetCurrentConnection(this.mockReplacementConnection.Object, this.originalHostSpec),
@@ -439,10 +529,81 @@ public class ConnectionLifetimePluginTests
         this.mockInitialConnection.Verify(x => x.CloseAsync(), Times.Once);
         Assert.Equal(0, plugin.TrackedConnectionCount);
 
-        ConnectionLifetimeException terminal = await Assert.ThrowsAsync<ConnectionLifetimeException>(
+        ConnectionLifetimeExpiredException terminal = await Assert.ThrowsAsync<ConnectionLifetimeExpiredException>(
             () => plugin.Execute(this.currentConnection!, NetworkMethod, this.PendingCall));
         Assert.Equal("08003", terminal.SqlState);
         Assert.Equal(0, this.pendingCallCount);
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task Execute_ReplacementDisposeFails_ReportsOriginalCause()
+    {
+        ConnectionLifetimePlugin plugin = this.CreatePlugin("reconnect");
+        await this.OpenInitialConnection(plugin);
+        this.timeProvider.AdvanceMs(LifetimeMs);
+        InvalidOperationException installFailure = new("install failed");
+        this.mockPluginService
+            .Setup(x => x.SetCurrentConnection(It.IsAny<DbConnection?>(), It.IsAny<HostSpec?>()))
+            .Throws(installFailure);
+        this.mockReplacementConnection.Setup(x => x.DisposeAsync()).Throws(new InvalidOperationException("dispose failed"));
+
+        ConnectionLifetimeFailedException exception = await Assert.ThrowsAsync<ConnectionLifetimeFailedException>(
+            () => plugin.Execute(this.currentConnection!, NetworkMethod, this.PendingCall));
+
+        Assert.Same(installFailure, exception.InnerException);
+        this.mockReplacementConnection.Verify(x => x.DisposeAsync(), Times.Once);
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task Execute_PartialInstallationCloseFails_ReportsOriginalCause()
+    {
+        ConnectionLifetimePlugin plugin = this.CreatePlugin("reconnect");
+        await this.OpenInitialConnection(plugin);
+        this.timeProvider.AdvanceMs(LifetimeMs);
+        InvalidOperationException installFailure = new("rebind failed");
+        this.mockPluginService
+            .Setup(x => x.SetCurrentConnection(It.IsAny<DbConnection?>(), It.IsAny<HostSpec?>()))
+            .Callback<DbConnection?, HostSpec?>((connection, _) => this.currentConnection = connection)
+            .Throws(installFailure);
+        this.mockReplacementConnection.Setup(x => x.CloseAsync()).ThrowsAsync(new InvalidOperationException("replacement close failed"));
+        this.mockInitialConnection.Setup(x => x.CloseAsync()).ThrowsAsync(new InvalidOperationException("previous close failed"));
+
+        ConnectionLifetimeFailedException exception = await Assert.ThrowsAsync<ConnectionLifetimeFailedException>(
+            () => plugin.Execute(this.currentConnection!, NetworkMethod, this.PendingCall));
+
+        Assert.Same(installFailure, exception.InnerException);
+        this.mockReplacementConnection.Verify(x => x.CloseAsync(), Times.Once);
+        this.mockInitialConnection.Verify(x => x.CloseAsync(), Times.Once);
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task Execute_ReconnectReturnsPreviousConnectionAndInstallFails_LeavesPreviousOpen()
+    {
+        ConnectionLifetimePlugin plugin = this.CreatePlugin("reconnect");
+        await this.OpenInitialConnection(plugin);
+        this.timeProvider.AdvanceMs(LifetimeMs);
+        InvalidOperationException installFailure = new("install failed");
+        this.mockPluginService
+            .Setup(x => x.OpenConnection(It.IsAny<HostSpec>(), It.IsAny<Dictionary<string, string>>(), It.IsAny<IConnectionPlugin?>(), It.IsAny<bool>()))
+            .ReturnsAsync(this.mockInitialConnection.Object);
+        this.mockPluginService
+            .Setup(x => x.SetCurrentConnection(It.IsAny<DbConnection?>(), It.IsAny<HostSpec?>()))
+            .Throws(installFailure);
+
+        ConnectionLifetimeFailedException exception = await Assert.ThrowsAsync<ConnectionLifetimeFailedException>(
+            () => plugin.Execute(this.currentConnection!, NetworkMethod, this.PendingCall));
+
+        // The replacement is the connection still in use, so cleanup must neither close nor dispose it and
+        // must not make the plugin terminal: the next call retries the reconnect.
+        Assert.Same(installFailure, exception.InnerException);
+        this.mockInitialConnection.Verify(x => x.CloseAsync(), Times.Never);
+        this.mockInitialConnection.Verify(x => x.DisposeAsync(), Times.Never);
+        Assert.Equal(1, plugin.TrackedConnectionCount);
+        await Assert.ThrowsAsync<ConnectionLifetimeFailedException>(
+            () => plugin.Execute(this.currentConnection!, NetworkMethod, this.PendingCall));
     }
 
     [Fact]
@@ -461,7 +622,7 @@ public class ConnectionLifetimePluginTests
         ConnectionLifetimePlugin closingPlugin = this.CreatePlugin("close");
         await this.OpenInitialConnection(closingPlugin);
         this.timeProvider.AdvanceMs(LifetimeMs);
-        await Assert.ThrowsAsync<ConnectionLifetimeException>(
+        await Assert.ThrowsAsync<ConnectionLifetimeExpiredException>(
             () => closingPlugin.Execute(this.currentConnection!, NetworkMethod, this.PendingCall));
         Assert.Equal(0, closingPlugin.TrackedConnectionCount);
     }
@@ -484,7 +645,7 @@ public class ConnectionLifetimePluginTests
 
         // The lifetime counts from when that connection was opened, not from when it became current.
         this.timeProvider.AdvanceMs(LifetimeMs - 400);
-        await Assert.ThrowsAsync<ConnectionLifetimeException>(
+        await Assert.ThrowsAsync<ConnectionLifetimeExpiredException>(
             () => plugin.Execute(this.currentConnection, NetworkMethod, this.PendingCall));
         openedThroughChain.Verify(x => x.CloseAsync(), Times.Once);
         this.mockInitialConnection.Verify(x => x.CloseAsync(), Times.Never);
@@ -505,7 +666,7 @@ public class ConnectionLifetimePluginTests
         // A host change on the same connection does not restart its lifetime.
         this.mockPluginService.SetupGet(x => x.CurrentHostSpec).Returns(this.originalHostSpec);
         this.timeProvider.AdvanceMs(1);
-        await Assert.ThrowsAsync<ConnectionLifetimeException>(
+        await Assert.ThrowsAsync<ConnectionLifetimeExpiredException>(
             () => plugin.Execute(this.currentConnection, NetworkMethod, this.PendingCall));
     }
 

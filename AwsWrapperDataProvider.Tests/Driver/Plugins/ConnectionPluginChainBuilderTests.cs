@@ -340,6 +340,21 @@ public class ConnectionPluginChainBuilderTests
 
     [Fact]
     [Trait("Category", "Unit")]
+    public void TestConnectionLifetimePluginHasLowestWeight()
+    {
+        int lifetimeWeight = ConnectionPluginChainBuilder.PluginWeights[PluginCodes.ConnectionLifetime];
+        IEnumerable<KeyValuePair<string, int>> otherFixedWeights = ConnectionPluginChainBuilder.PluginWeights
+            .Where(entry => entry.Key != PluginCodes.ConnectionLifetime
+                && entry.Value != ConnectionPluginChainBuilder.WeightRelativeToPriorPlugin);
+
+        Assert.NotEmpty(otherFixedWeights);
+        Assert.All(otherFixedWeights, entry => Assert.True(
+            lifetimeWeight < entry.Value,
+            $"{PluginCodes.ConnectionLifetime} ({lifetimeWeight}) must be lighter than {entry.Key} ({entry.Value})."));
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
     public void TestPluginCodesWithTwoRelativeWeight()
     {
         Dictionary<string, string> props = new() { { PropertyDefinition.Plugins.Name, "connectTime,executionTime" } };

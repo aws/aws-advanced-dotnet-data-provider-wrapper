@@ -3,6 +3,11 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres to [Semantic Versioning](https://semver.org/#semantic-versioning-200).
 
+## [Unreleased]
+
+### :magic_wand: Added
+- The [Connection Lifetime Plugin](./docs/using-the-dotnet-driver/using-plugins/UsingTheConnectionLifetimePlugin.md) (`connectionLifetime`), which closes the physical connection or reconnects to the host in the connection string once it has been in use for `ConnectionLifetimeMs` ([PR #368](https://github.com/aws/aws-advanced-dotnet-data-provider-wrapper/pull/368)).
+
 ## [3.0.0] - 2026-09-28
 
 ### :crab: Breaking Changes
@@ -149,3 +154,4 @@ The AWS Advanced .NET Data Provider Wrapper is complementary to existing .NET da
 [2.1.0]: https://github.com/aws/aws-advanced-dotnet-data-provider-wrapper/compare/2.0.0...2.1.0
 [2.2.0]: https://github.com/aws/aws-advanced-dotnet-data-provider-wrapper/compare/2.1.0...2.2.0
 [3.0.0]: https://github.com/aws/aws-advanced-dotnet-data-provider-wrapper/compare/2.2.0...3.0.0
+[Unreleased]: https://github.com/aws/aws-advanced-dotnet-data-provider-wrapper/compare/3.0.0...HEAD

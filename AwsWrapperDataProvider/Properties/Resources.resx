@@ -926,10 +926,10 @@
   <data name="ConnectionLifetimePlugin_FailedInstallationConnectionCloseFailed" xml:space="preserve">
     <value>Unable to close a connection after a replacement connection was only partially installed: {0}</value>
   </data>
-  <data name="ConnectionLifetimeSuccessException_ConnectionChanged" xml:space="preserve">
+  <data name="ConnectionLifetimePlugin_ConnectionChanged" xml:space="preserve">
     <value>The active connection changed because its configured maximum lifetime was reached. The call was not executed. Open data readers belong to the previous connection; execute the command again before continuing.</value>
   </data>
-  <data name="ConnectionLifetimeFailedException_UnableToReconnect" xml:space="preserve">
+  <data name="ConnectionLifetimePlugin_UnableToReconnect" xml:space="preserve">
     <value>Unable to establish a replacement connection after the configured maximum connection lifetime was reached.</value>
   </data>
   <data name="ConnectTimePlugin_ConnectTime" xml:space="preserve">

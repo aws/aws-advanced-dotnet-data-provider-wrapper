@@ -32,7 +32,7 @@ namespace AwsWrapperDataProvider.Driver.Plugins;
 
 public class ConnectionPluginChainBuilder
 {
-    private const int WeightRelativeToPriorPlugin = -1;
+    internal const int WeightRelativeToPriorPlugin = -1;
 
     private static readonly ILogger<ConnectionPluginChainBuilder> Logger = LoggerUtils.GetLogger<ConnectionPluginChainBuilder>();
 
@@ -79,6 +79,8 @@ public class ConnectionPluginChainBuilder
         { PluginCodes.ConnectTime, WeightRelativeToPriorPlugin },
         { PluginCodes.ExecutionTime, WeightRelativeToPriorPlugin },
     };
+
+    internal static IReadOnlyDictionary<string, int> PluginWeights => PluginWeightByPluginFactoryType;
 
     public string[] GetPluginCodes(FullServicesContainer servicesContainer, Dictionary<string, string> props)
     {

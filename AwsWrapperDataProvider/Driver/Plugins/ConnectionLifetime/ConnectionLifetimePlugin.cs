@@ -101,7 +101,7 @@ public class ConnectionLifetimePlugin : AbstractConnectionPlugin
         {
             if (ReferenceEquals(this.terminalConnection, currentConnection))
             {
-                throw NewConnectionClosedException(null);
+                throw new ConnectionLifetimeExpiredException();
             }
 
             this.terminalConnection = null;
@@ -169,14 +169,6 @@ public class ConnectionLifetimePlugin : AbstractConnectionPlugin
         throw new ArgumentException(string.Format(Resources.ConnectionLifetimePlugin_InvalidConnectionLifetimeAction, configured));
     }
 
-    private static ConnectionLifetimeException NewConnectionClosedException(Exception? cause)
-    {
-        return new ConnectionLifetimeException(
-            Resources.ConnectionLifetimePlugin_ConnectionClosed,
-            ConnectionLifetimeException.ConnectionNotOpenSqlState,
-            cause);
-    }
-
     private bool IsExpired(DbConnection currentConnection)
     {
         if (!ReferenceEquals(currentConnection, this.timedConnection))
@@ -192,10 +184,11 @@ public class ConnectionLifetimePlugin : AbstractConnectionPlugin
         return this.timeProvider.GetElapsedTime(this.timedConnectionOpenTimestamp) >= this.connectionLifetime;
     }
 
-    private async Task<ConnectionLifetimeException> CloseAsync(DbConnection currentConnection)
+    private async Task<ConnectionLifetimeExpiredException> CloseAsync(DbConnection currentConnection)
     {
         this.terminalConnection = currentConnection;
         this.openTimestamps.Remove(currentConnection);
+        this.timedConnection = null;
 
         try
         {
@@ -204,13 +197,13 @@ public class ConnectionLifetimePlugin : AbstractConnectionPlugin
         catch (Exception exception)
         {
             Logger.LogWarning(Resources.ConnectionLifetimePlugin_CloseConnectionFailed, exception.Message);
-            return NewConnectionClosedException(exception);
+            return new ConnectionLifetimeExpiredException(exception);
         }
 
-        return NewConnectionClosedException(null);
+        return new ConnectionLifetimeExpiredException();
     }
 
-    private async Task<DbException> ReconnectAsync(DbConnection previousConnection)
+    private async Task<ConnectionLifetimeException> ReconnectAsync(DbConnection previousConnection)
     {
         DbConnection? replacementConnection = null;
         try
@@ -258,6 +251,7 @@ public class ConnectionLifetimePlugin : AbstractConnectionPlugin
             // The switch got far enough to make the replacement current, so neither connection is known to be
             // in a usable state. Close both and refuse further calls until the application opens again.
             this.terminalConnection = replacementConnection;
+            this.timedConnection = null;
             await this.CloseQuietlyAsync(replacementConnection, Resources.ConnectionLifetimePlugin_FailedInstallationConnectionCloseFailed).ConfigureAwait(false);
             await this.CloseQuietlyAsync(previousConnection, Resources.ConnectionLifetimePlugin_FailedInstallationConnectionCloseFailed).ConfigureAwait(false);
             return;

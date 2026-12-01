@@ -944,18 +944,18 @@ namespace AwsWrapperDataProvider.Properties {
         /// <summary>
         ///   Looks up a localized string similar to The active connection changed because its configured maximum lifetime was reached. The call was not executed. Open data readers belong to the previous connection; execute the command again before continuing..
         /// </summary>
-        internal static string ConnectionLifetimeSuccessException_ConnectionChanged {
+        internal static string ConnectionLifetimePlugin_ConnectionChanged {
             get {
-                return ResourceManager.GetString("ConnectionLifetimeSuccessException_ConnectionChanged", resourceCulture);
+                return ResourceManager.GetString("ConnectionLifetimePlugin_ConnectionChanged", resourceCulture);
             }
         }
         
         /// <summary>
         ///   Looks up a localized string similar to Unable to establish a replacement connection after the configured maximum connection lifetime was reached..
         /// </summary>
-        internal static string ConnectionLifetimeFailedException_UnableToReconnect {
+        internal static string ConnectionLifetimePlugin_UnableToReconnect {
             get {
-                return ResourceManager.GetString("ConnectionLifetimeFailedException_UnableToReconnect", resourceCulture);
+                return ResourceManager.GetString("ConnectionLifetimePlugin_UnableToReconnect", resourceCulture);
             }
         }
         

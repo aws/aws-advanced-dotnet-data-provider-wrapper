@@ -12,23 +12,22 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-using System.Data.Common;
 using AwsWrapperDataProvider.Properties;
 
 namespace AwsWrapperDataProvider.Driver.Plugins.ConnectionLifetime.Exceptions;
 
 /// <summary>
-/// Thrown when a replacement for an expired connection could not be opened or installed. The inner
-/// exception holds the reconnect failure.
+/// Thrown with SQLState <c>08001</c> when a replacement for an expired connection could not be opened or
+/// installed. The inner exception holds the reconnect failure. The previous connection stays current and the
+/// next network-bound call tries to reconnect again, unless a partially installed replacement made the plugin
+/// close both connections.
 /// </summary>
-public class ConnectionLifetimeFailedException : DbException
+public class ConnectionLifetimeFailedException : ConnectionLifetimeException
 {
     public const string UnableToConnectSqlState = "08001";
 
     public ConnectionLifetimeFailedException(Exception innerException)
-        : base(Resources.ConnectionLifetimeFailedException_UnableToReconnect, innerException)
+        : base(Resources.ConnectionLifetimePlugin_UnableToReconnect, UnableToConnectSqlState, innerException)
     {
     }
-
-    public override string? SqlState => UnableToConnectSqlState;
 }

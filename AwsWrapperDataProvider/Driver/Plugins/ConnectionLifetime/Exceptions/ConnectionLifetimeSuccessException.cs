@@ -12,23 +12,21 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-using System.Data.Common;
 using AwsWrapperDataProvider.Properties;
 
 namespace AwsWrapperDataProvider.Driver.Plugins.ConnectionLifetime.Exceptions;
 
 /// <summary>
-/// Thrown after an expired connection was replaced. The wrapper connection is usable, but the call that
-/// raised this exception was not executed and session state set on the previous connection is gone.
+/// Thrown with SQLState <c>08S02</c> after an expired connection was replaced. The wrapper connection is
+/// usable, but the call that raised this exception was not executed and session state set on the previous
+/// connection is gone.
 /// </summary>
-public class ConnectionLifetimeSuccessException : DbException
+public class ConnectionLifetimeSuccessException : ConnectionLifetimeException
 {
     public const string ConnectionChangedSqlState = "08S02";
 
     public ConnectionLifetimeSuccessException()
-        : base(Resources.ConnectionLifetimeSuccessException_ConnectionChanged)
+        : base(Resources.ConnectionLifetimePlugin_ConnectionChanged, ConnectionChangedSqlState, null)
     {
     }
-
-    public override string? SqlState => ConnectionChangedSqlState;
 }

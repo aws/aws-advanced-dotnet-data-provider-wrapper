@@ -17,20 +17,13 @@ using System.Data.Common;
 namespace AwsWrapperDataProvider.Driver.Plugins.ConnectionLifetime.Exceptions;
 
 /// <summary>
-/// Thrown with SQLState <c>08003</c> when a connection reached its configured maximum lifetime and the
-/// plugin closed it. The wrapper connection cannot be used again until it is closed and reopened.
+/// Base type for every exception the Connection Lifetime Plugin throws when a connection reached its
+/// configured maximum lifetime. Catch this type to handle all outcomes: <see cref="ConnectionLifetimeExpiredException"/>,
+/// <see cref="ConnectionLifetimeSuccessException"/> and <see cref="ConnectionLifetimeFailedException"/>.
 /// </summary>
-public class ConnectionLifetimeException : DbException
+public abstract class ConnectionLifetimeException : DbException
 {
-    public const string ConnectionNotOpenSqlState = "08003";
-
-    public ConnectionLifetimeException(string message, string sqlState)
-        : base(message)
-    {
-        this.SqlState = sqlState;
-    }
-
-    public ConnectionLifetimeException(string message, string sqlState, Exception? innerException)
+    protected ConnectionLifetimeException(string message, string sqlState, Exception? innerException)
         : base(message, innerException)
     {
         this.SqlState = sqlState;
