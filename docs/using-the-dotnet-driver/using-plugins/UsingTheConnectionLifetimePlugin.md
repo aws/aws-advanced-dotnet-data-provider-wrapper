@@ -73,6 +73,27 @@ The plugin tracks only transactions started through `BeginTransaction`. A transa
 
 An open data reader belongs to the physical connection it was opened on, so `Read` and `NextResult` keep running on that connection and the application can finish reading its rows. The action runs on the next command, batch or transaction call.
 
+## Aurora DB Cluster Group Routing Endpoints
+
+The routing layer behind a [database cluster group for Aurora](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/databaseclustergroups.html) routing endpoint closes every client connection 12 hours after it opened, even a connection in steady use.
+A connection stays on the router it opened on, so only new connections reach routers that the routing layer adds as it scales.
+AWS recommends retiring connections well before the 12-hour limit, for example after 30 minutes, so that they pick up changes in the routing layer and in the member clusters. See [Managing connections](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/databaseclustergroups-connection-management.html).
+
+Set `ConnectionLifetimeMs` below that limit, and set `Plugins` explicitly, because the default plugins are not compatible with the routing endpoint:
+
+```dotnet
+var connectionString = "Host=<cluster-group-name>.rw-<XYZ>.db-cluster-group.<region>.rds.amazonaws.com;" +
+    "Database=myapp;Username=<username>;Password=<password>;" +
+    "Plugins=connectionLifetime;" +
+    "ConnectionLifetimeMs=1800000;" +
+    "Connection Lifetime=1800";
+```
+
+The target driver pools server sessions by default, so also set the target driver's `Connection Lifetime` option, in seconds, as described in [Target Driver Connection Pooling](#target-driver-connection-pooling).
+The plugin applies the same lifetime to every connection and adds no jitter, so connections opened together expire together. Stagger them when many open at once, because the routing layer can reject bursts of new connections.
+
+`Npgsql` and `MySql.Data` fail against the routing endpoint with or without the wrapper. See [Known Limitations](../../README.md#aurora-data-groups-and-db-cluster-groups) for the workarounds and the incompatible plugins.
+
 ## Using the Plugin With Read/Write Splitting
 
 The Read/Write Splitting Plugin opens a new physical connection each time it switches between the writer and a reader, so each switch starts a new lifetime. A reconnect goes to the host in the connection string, not to the reader that read/write splitting selected, so after a `ConnectionLifetimeSuccessException` the application is connected to that host even if it was on a reader before.
