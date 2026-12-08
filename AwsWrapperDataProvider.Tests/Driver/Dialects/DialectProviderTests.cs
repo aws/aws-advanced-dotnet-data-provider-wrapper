@@ -31,13 +31,21 @@ public class DialectProviderTests
     private readonly MockDbConnection mockConnection;
     private readonly Mock<PluginService> mockPluginService;
     private readonly DialectProvider dialectProvider;
-    private readonly Dictionary<string, string> defaultProps = new();
+    private readonly Dictionary<string, string> defaultProps = new()
+    {
+        // A unique host so every test starts with an endpoint cache miss.
+        { PropertyDefinition.Host.Name, $"dialect-test-{Guid.NewGuid():N}.example.com" },
+        { PropertyDefinition.TargetConnectionType.Name, typeof(MySqlConnection).AssemblyQualifiedName! },
+    };
 
     public DialectProviderTests()
     {
         this.mockPluginService = new Mock<PluginService>();
         this.mockPluginService.Object.InitialConnectionHostSpec = new HostSpecBuilder().WithHost("anyHost").Build();
         this.dialectProvider = new DialectProvider(this.mockPluginService.Object, this.defaultProps);
+
+        // Like PluginService, guess the dialect from the endpoint before the first UpdateDialectAsync.
+        this.dialectProvider.GuessDialect();
 
         this.mockConnection = new MockDbConnection();
         this.mockConnection.Open();
@@ -420,6 +428,50 @@ public class DialectProviderTests
         Assert.True(instance.CanUpdate);
     }
 
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task UpdateDialect_CustomDialectPinned_UsesItWithoutDetection()
+    {
+        string host = $"pinned-detect-{Guid.NewGuid():N}.example.com";
+        DialectProvider provider = CreateProvider(host, typeof(MySqlConnection), targetDialect: typeof(MySqlDialect).AssemblyQualifiedName);
+        IDialect pinned = provider.GuessDialect();
+        List<string> executed = this.MockRdsMySqlAndRecordQueries();
+
+        IDialect updated = await provider.UpdateDialectAsync(this.mockConnection, pinned);
+
+        // Detection would have picked RdsMySqlDialect for this server.
+        Assert.Same(pinned, updated);
+        Assert.Empty(executed);
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task UpdateDialect_ProfileDialect_UsesItWithoutDetection()
+    {
+        // PluginService skips GuessDialect when a configuration profile supplies the dialect.
+        var provider = new DialectProvider(this.mockPluginService.Object, this.defaultProps);
+        var profileDialect = new MySqlDialect();
+        List<string> executed = this.MockRdsMySqlAndRecordQueries();
+
+        IDialect updated = await provider.UpdateDialectAsync(this.mockConnection, profileDialect);
+
+        Assert.Same(profileDialect, updated);
+        Assert.Empty(executed);
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task UpdateDialect_CalledAgainAfterCurrentDialectValid_ReturnsConfirmedDialect()
+    {
+        var confirmed = new TestCustomDialect();
+        IDialect first = await this.dialectProvider.UpdateDialectAsync(this.mockConnection, confirmed);
+
+        IDialect second = await this.dialectProvider.UpdateDialectAsync(this.mockConnection, new MySqlDialect());
+
+        Assert.Same(confirmed, first);
+        Assert.Same(confirmed, second);
+    }
+
     private static DialectProvider CreateProvider(string host, Type connectionType, string? port = null, string? targetDialect = null)
     {
         var props = new Dictionary<string, string>
@@ -448,6 +500,23 @@ public class DialectProviderTests
         this.mockConnection.Mocks
             .When(cmd => cmd.CommandText == new MySqlDialect().ServerVersionQuery)
             .ReturnsTable(MockTable.WithColumns("Variable_name", "Value").AddRow("version_comment", "MySQL Community Server - GPL"));
+    }
+
+    // RDS MySQL, so detection would move a MySqlDialect to RdsMySqlDialect. Returns every query the server receives.
+    private List<string> MockRdsMySqlAndRecordQueries()
+    {
+        var executed = new List<string>();
+        this.mockConnection.Mocks
+            .When(cmd =>
+            {
+                executed.Add(cmd.CommandText);
+                return false;
+            })
+            .ReturnsScalar(0);
+        this.mockConnection.Mocks
+            .When(cmd => cmd.CommandText == new MySqlDialect().ServerVersionQuery)
+            .ReturnsTable(MockTable.WithColumns("Variable_name", "Value").AddRow("version_comment", "Source distribution"));
+        return executed;
     }
 
     private void MockAuroraMySql()
