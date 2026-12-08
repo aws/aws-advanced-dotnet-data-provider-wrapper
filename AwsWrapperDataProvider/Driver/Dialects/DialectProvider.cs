@@ -116,8 +116,9 @@ public class DialectProvider
             !string.IsNullOrEmpty(customDialectTypeName))
         {
             Type? customDialectType = Type.GetType(customDialectTypeName);
-            return GetDialectFromType(customDialectType) ??
+            this.dialect = GetDialectFromType(customDialectType) ??
                    throw new InvalidOperationException(string.Format(Resources.Error_FailedToInstantiateDialect, customDialectTypeName));
+            return this.dialect;
         }
 
         string host = PropertyDefinition.Host.GetString(this.properties) ?? throw new ArgumentException(Resources.Error_ConnectionUrlMissing);
@@ -158,10 +159,14 @@ public class DialectProvider
     {
         Logger.LogDebug(Resources.DialectProvider_UpdateDialectAsync_CurrentDialectConnectionType, currDialect.GetType().FullName, connection.GetType().FullName);
 
-        if (!this.CanUpdate && this.dialect != null)
+        // CanUpdate is only true after GuessDialect guessed the dialect from the endpoint. Otherwise the dialect
+        // was pinned (CustomDialect or a configuration profile), came from the endpoint cache, or was already
+        // confirmed, and it is used as-is without running detection queries.
+        if (!this.CanUpdate)
         {
-            Logger.LogDebug(Resources.DialectProvider_UpdateDialectAsync_ExistingDialect, this.dialect.GetType().FullName, this.CanUpdate);
-            return this.dialect;
+            IDialect existingDialect = this.dialect ?? currDialect;
+            Logger.LogDebug(Resources.DialectProvider_UpdateDialectAsync_ExistingDialect, existingDialect.GetType().FullName, this.CanUpdate);
+            return existingDialect;
         }
 
         IList<Type> dialectCandidates = currDialect.DialectUpdateCandidates;
@@ -197,6 +202,7 @@ public class DialectProvider
             if (await currDialect.IsDialect(connection))
             {
                 Logger.LogDebug(Resources.DialectProvider_UpdateDialectAsync_CurrentDialectValid, currDialect.GetType().FullName);
+                this.dialect = currDialect;
                 this.CacheEndpointDialect(currDialect);
                 this.CanUpdate = false;
                 return currDialect;
@@ -217,6 +223,7 @@ public class DialectProvider
             throw new ArgumentException(Resources.Error_UnableToFindValidDialectType);
         }
 
+        this.dialect = currDialect;
         this.CanUpdate = false;
         return currDialect;
     }
