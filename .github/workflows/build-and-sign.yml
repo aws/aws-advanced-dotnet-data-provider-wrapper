@@ -55,7 +55,7 @@ jobs:
           dotnet build AwsWrapperDataProvider.NHibernate\AwsWrapperDataProvider.NHibernate.csproj --configuration Release --no-restore
 
       - name: Configure A AWS credentials
-        uses: aws-actions/configure-aws-credentials@v6.2.4
+        uses: aws-actions/configure-aws-credentials@v6.3.2
         with:
           role-skip-session-tagging: true
           aws-region: ${{ secrets.AWS_DEFAULT_REGION }}
@@ -64,7 +64,7 @@ jobs:
           role-session-name: aws-dotnet-win-signer
 
       - name: Configure Signer AWS credentials
-        uses: aws-actions/configure-aws-credentials@v6.2.4
+        uses: aws-actions/configure-aws-credentials@v6.3.2
         with:
           role-skip-session-tagging: true
           role-chaining: true
