@@ -310,6 +310,156 @@ public class DialectProviderTests
         Assert.Same(updated, second.GuessDialect());
     }
 
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task GuessDialect_SameHostDifferentEngine_DoesNotUseCachedDialect()
+    {
+        // e.g. MySQL and PostgreSQL both on localhost in one process.
+        string host = $"cache-engine-{Guid.NewGuid():N}.example.com";
+        this.MockMySqlCommunityServer();
+        DialectProvider mysql = CreateProvider(host, typeof(MySqlConnection));
+        IDialect confirmed = await mysql.UpdateDialectAsync(this.mockConnection, mysql.GuessDialect());
+        Assert.IsType<MySqlDialect>(confirmed);
+
+        DialectProvider pg = CreateProvider(host, typeof(NpgsqlConnection));
+
+        Assert.IsType<PgDialect>(pg.GuessDialect());
+        Assert.True(pg.CanUpdate);
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task GuessDialect_SameHostDifferentPort_DoesNotUseCachedDialect()
+    {
+        // e.g. a local MySQL on 3306 and a port-forward to an Aurora cluster on 3307.
+        string host = $"cache-port-{Guid.NewGuid():N}.example.com";
+        this.MockAuroraMySql();
+        DialectProvider aurora = CreateProvider(host, typeof(MySqlConnection), port: "3307");
+        IDialect confirmed = await aurora.UpdateDialectAsync(this.mockConnection, aurora.GuessDialect());
+        Assert.IsType<AuroraMySqlDialect>(confirmed);
+
+        Assert.Same(confirmed, CreateProvider(host, typeof(MySqlConnection), port: "3307").GuessDialect());
+
+        DialectProvider local = CreateProvider(host, typeof(MySqlConnection), port: "3306");
+        Assert.IsType<MySqlDialect>(local.GuessDialect());
+        Assert.True(local.CanUpdate);
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task GuessDialect_HostDiffersOnlyInCase_UsesCachedDialect()
+    {
+        string id = Guid.NewGuid().ToString("N");
+        this.MockMySqlCommunityServer();
+        DialectProvider first = CreateProvider($"Cache-Case-{id}.Example.COM", typeof(MySqlConnection));
+        IDialect confirmed = await first.UpdateDialectAsync(this.mockConnection, first.GuessDialect());
+
+        DialectProvider second = CreateProvider($"cache-case-{id}.example.com", typeof(MySqlConnection));
+
+        Assert.Same(confirmed, second.GuessDialect());
+        Assert.False(second.CanUpdate);
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task UpdateDialect_TargetDialectPinned_DoesNotCacheDialect()
+    {
+        string host = $"cache-pinned-{Guid.NewGuid():N}.example.com";
+        DialectProvider pinned = CreateProvider(host, typeof(MySqlConnection), targetDialect: typeof(TestCustomDialect).AssemblyQualifiedName);
+        IDialect guessed = pinned.GuessDialect();
+        Assert.IsType<TestCustomDialect>(guessed);
+        await pinned.UpdateDialectAsync(this.mockConnection, guessed);
+
+        DialectProvider unpinned = CreateProvider(host, typeof(MySqlConnection));
+
+        Assert.IsType<MySqlDialect>(unpinned.GuessDialect());
+        Assert.True(unpinned.CanUpdate);
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task UpdateDialect_ConfigurationProfileDialect_DoesNotCacheDialect()
+    {
+        // PluginService skips GuessDialect when a configuration profile supplies the dialect.
+        string host = $"cache-profile-{Guid.NewGuid():N}.example.com";
+        DialectProvider profile = CreateProvider(host, typeof(MySqlConnection));
+        await profile.UpdateDialectAsync(this.mockConnection, new TestCustomDialect());
+
+        DialectProvider detected = CreateProvider(host, typeof(MySqlConnection));
+
+        Assert.IsType<MySqlDialect>(detected.GuessDialect());
+        Assert.True(detected.CanUpdate);
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task UpdateDialect_InitialConnectionHostSpecReassigned_CachesUnderConfiguredHost()
+    {
+        string id = Guid.NewGuid().ToString("N");
+        string clusterHost = $"cache-reassigned-{id}.cluster-xyz.us-east-2.rds.amazonaws.com";
+        string instanceHost = $"instance-1-{id}.xyz.us-east-2.rds.amazonaws.com";
+        var props = new Dictionary<string, string>
+        {
+            { PropertyDefinition.Host.Name, clusterHost },
+            { PropertyDefinition.TargetConnectionType.Name, typeof(MySqlConnection).AssemblyQualifiedName! },
+        };
+        var pluginService = new Mock<PluginService>();
+        pluginService.Object.InitialConnectionHostSpec = new HostSpecBuilder().WithHost(clusterHost).Build();
+        var first = new DialectProvider(pluginService.Object, props);
+        IDialect guessed = first.GuessDialect();
+
+        // Plugins such as read/write splitting and AuroraStaleDns reassign this to a resolved instance.
+        pluginService.Object.InitialConnectionHostSpec = new HostSpecBuilder().WithHost(instanceHost).Build();
+        this.MockAuroraMySql();
+        IDialect confirmed = await first.UpdateDialectAsync(this.mockConnection, guessed);
+
+        Assert.Same(confirmed, CreateProvider(clusterHost, typeof(MySqlConnection)).GuessDialect());
+
+        DialectProvider instance = CreateProvider(instanceHost, typeof(MySqlConnection));
+        instance.GuessDialect();
+        Assert.True(instance.CanUpdate);
+    }
+
+    private static DialectProvider CreateProvider(string host, Type connectionType, string? port = null, string? targetDialect = null)
+    {
+        var props = new Dictionary<string, string>
+        {
+            { PropertyDefinition.Host.Name, host },
+            { PropertyDefinition.TargetConnectionType.Name, connectionType.AssemblyQualifiedName! },
+        };
+        if (port != null)
+        {
+            props[PropertyDefinition.Port.Name] = port;
+        }
+
+        if (targetDialect != null)
+        {
+            props[PropertyDefinition.TargetDialect.Name] = targetDialect;
+        }
+
+        var pluginService = new Mock<PluginService>();
+        pluginService.Object.InitialConnectionHostSpec = new HostSpecBuilder().WithHost(host).Build();
+        return new DialectProvider(pluginService.Object, props);
+    }
+
+    // Plain MySQL: none of the MySqlDialect candidates match, so the guessed MySqlDialect is confirmed.
+    private void MockMySqlCommunityServer()
+    {
+        this.mockConnection.Mocks
+            .When(cmd => cmd.CommandText == new MySqlDialect().ServerVersionQuery)
+            .ReturnsTable(MockTable.WithColumns("Variable_name", "Value").AddRow("version_comment", "MySQL Community Server - GPL"));
+    }
+
+    private void MockAuroraMySql()
+    {
+        this.mockConnection.Mocks
+            .When(cmd => cmd.CommandText == new MySqlDialect().ServerVersionQuery)
+            .ReturnsTable(MockTable.WithColumns("Variable_name", "Value").AddRow("version_comment", "Source distribution"));
+        this.mockConnection.Mocks
+            .When(cmd => cmd.CommandText == AuroraMySqlDialect.IsDialectQuery)
+            .ReturnsTable(MockTable.WithColumns("Variable_name", "Value").AddRow("aurora_version", "3.08.2"));
+    }
+
     // Custom dialect class for testing
     private class TestCustomDialect : IDialect
     {
