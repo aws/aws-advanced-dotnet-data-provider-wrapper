@@ -190,6 +190,7 @@ public class AwsWrapperTransaction : DbTransaction, IWrapper
         if (this.TargetTransaction is not null)
         {
             await this.TargetTransaction.DisposeAsync().ConfigureAwait(false);
+            this.pluginService.CurrentTransaction = null;
         }
     }
 

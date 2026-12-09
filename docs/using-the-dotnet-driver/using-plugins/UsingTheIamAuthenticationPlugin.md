@@ -46,6 +46,15 @@ IAM database authentication use is limited to certain database engines. For more
 | `IamRegion`      | String  |    No    | This property will override the default region that is used to generate the IAM token. The default region is parsed from the connection string.                                                                                                                                                        | `us-east-2`                                         |
 | `IamExpiration`  | Integer |    No    | This property determines how long an IAM token is kept in the driver cache before a new one is generated. The default expiration time is set to 14 minutes and 30 seconds. Note that IAM database authentication tokens have a lifetime of 15 minutes.                                                 | `600`                                               |
 
+### Aurora Data Groups and DB Cluster Groups
+
+> [!NOTE]
+> The wrapper parses the AWS region from [Aurora data group endpoint](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-data-groups-endpoints.html) host names, so `IamRegion` is not required.
+
+> [!WARNING]
+> IAM database authentication is not available yet at the [Aurora DB cluster group routing endpoint](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/databaseclustergroups-connection-management.html), so connect directly to a member cluster to use this plugin.
+> See [IAM and API permissions](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/databaseclustergroups-iam.html).
+
 ## Connection Pool Stability and Limitations
 
 IAM authentication tokens are short-lived (about 15 minutes) and are regenerated on each rotation. Because the community drivers key their internal connection pool on the connection string, injecting a rotated token directly into the connection string would change the pool key on every rotation, fragmenting the pool (creating new pools, causing cold starts, and increasing connection/memory usage).

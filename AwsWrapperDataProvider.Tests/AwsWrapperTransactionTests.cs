@@ -92,4 +92,23 @@ public class AwsWrapperTransactionTests
         this.wrapper.Release(SavepointName);
         TestUtils.VerifyDelegatesToExecutePipeline(this.mockPluginManager, this.mockTargetTransaction, t => t.Release(SavepointName));
     }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public void Dispose_ClearsCurrentTransaction()
+    {
+        this.wrapper.Dispose();
+
+        this.mockPluginService.VerifySet(s => s.CurrentTransaction = null, Times.Once);
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task DisposeAsync_ClearsCurrentTransaction()
+    {
+        await this.wrapper.DisposeAsync();
+
+        this.mockTargetTransaction.Verify(t => t.DisposeAsync(), Times.Once);
+        this.mockPluginService.VerifySet(s => s.CurrentTransaction = null, Times.Once);
+    }
 }
