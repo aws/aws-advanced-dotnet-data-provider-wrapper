@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 ### :magic_wand: Added
 - The [Connection Lifetime Plugin](./docs/using-the-dotnet-driver/using-plugins/UsingTheConnectionLifetimePlugin.md) (`connectionLifetime`), which closes the physical connection or reconnects to the host in the connection string once it has been in use for `ConnectionLifetimeMs` ([PR #368](https://github.com/aws/aws-advanced-dotnet-data-provider-wrapper/pull/368)).
 
+### :bug: Fixed
+- Disposing a transaction with `DisposeAsync` without committing or rolling back left the wrapper treating the connection as still in a transaction, so the Connection Lifetime Plugin deferred its action indefinitely and read/write splitting refused to switch hosts ([PR #368](https://github.com/aws/aws-advanced-dotnet-data-provider-wrapper/pull/368)).
+
 ## [3.0.0] - 2026-09-28
 
 ### :crab: Breaking Changes
