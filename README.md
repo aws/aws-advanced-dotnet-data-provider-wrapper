@@ -26,6 +26,16 @@ Enhanced Failure Monitoring (EFM) is a feature that periodically checks the conn
 
 The AWS Advanced .NET Data Provider Wrapper also works with RDS provided databases that are not Aurora.
 
+### Aurora Data Groups and DB Cluster Groups (preview)
+
+The wrapper recognizes the endpoints of [Aurora data groups](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-data-groups.html) and [database cluster groups for Aurora](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/databaseclustergroups.html), both of which are in preview.
+Neither endpoint leads to a fixed set of database instances, so the plugins that depend on the cluster topology are not compatible with them, and the `Plugins` property has to be set explicitly because the default plugin list is topology-based.
+
+The routing layer behind a DB cluster group routing endpoint closes every connection 12 hours after it opens, and the [Connection Lifetime Plugin](./docs/using-the-dotnet-driver/using-plugins/UsingTheConnectionLifetimePlugin.md#aurora-db-cluster-group-routing-endpoints) retires connections before that limit.
+IAM database authentication is not available at that endpoint yet, as described in the [IAM Authentication Plugin](./docs/using-the-dotnet-driver/using-plugins/UsingTheIamAuthenticationPlugin.md#aurora-data-groups-and-db-cluster-groups).
+
+See [Aurora Data Groups and DB Cluster Groups](./docs/README.md#aurora-data-groups-and-db-cluster-groups) for the incompatible plugins and for the two target drivers that need a connection string change.
+
 ## Getting Started
 
 For installation, connection configuration, and the full list of available plugins, see [Using the AWS Advanced .NET Data Provider Wrapper](./docs/using-the-dotnet-driver/UsingTheDotNetDataProviderDriver.md).
