@@ -2,7 +2,7 @@
 
 If you use an AI coding assistant (Kiro, Cursor, Claude Code, GitHub Copilot, ChatGPT, Amazon Bedrock, etc.), you can use the wrapper's configuration assistant skill to help build, review, or troubleshoot your wrapper configuration.
 
-The skill is a single self-contained markdown file: [`DOTNET-WRAPPER-CONFIGURATION-ASSISTANT.md`](../DOTNET-WRAPPER-CONFIGURATION-ASSISTANT.md). It covers every plugin, parameter, default value, dialect, failover mode, NuGet package, and compatibility constraint of release 3.0.0, together with recipes for ADO.NET with Npgsql, MySqlConnector, and MySql.Data, Entity Framework Core, and NHibernate, so the AI can answer configuration questions without access to the wrapper source.
+The skill is a single self-contained markdown file: [`DOTNET-WRAPPER-CONFIGURATION-ASSISTANT.md`](../DOTNET-WRAPPER-CONFIGURATION-ASSISTANT.md). It covers every plugin, parameter, default value, dialect, failover mode, NuGet package, and compatibility constraint of release 3.1.0, together with recipes for ADO.NET with Npgsql, MySqlConnector, and MySql.Data, Entity Framework Core, and NHibernate, so the AI can answer configuration questions without access to the wrapper source. That includes the [Connection Lifetime Plugin](using-plugins/UsingTheConnectionLifetimePlugin.md) and [Aurora DB cluster group and data group endpoints](../README.md#aurora-data-groups-and-db-cluster-groups), which are new in 3.1.0, and the skill marks them so that it can still advise users on 3.0.0.
 
 The file follows the [Agent Skills](https://agentskills.io) format. It is large: about 156,000 tokens on Claude Opus 5.5 (other models count tokens differently), and the AI receives it again with every message. Tools that cache the system prompt handle it far more cheaply than tools that resend it in full each time.
 
@@ -63,4 +63,4 @@ My service on Aurora MySQL with MySqlConnector fails to connect with
 dialect." What's wrong?
 ```
 
-The skill targets release 3.0.0 and avoids guessing: if it doesn't know something, it says so and points you at the official docs.
+The skill targets release 3.1.0 and avoids guessing: if it doesn't know something, it says so and points you at the official docs.
