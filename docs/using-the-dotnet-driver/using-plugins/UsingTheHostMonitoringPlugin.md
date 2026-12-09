@@ -14,15 +14,15 @@ One use case is to pair EFM with the [Failover Connection Plugin](./UsingTheFail
 
 ### Using the Host Monitoring Connection Plugin
 
-The Host Monitoring Connection Plugin will be loaded by default if the [`Plugins`](../UsingTheDotNetDataProviderDriver.md#connection-plugin-manager-parameters) parameter is not specified. The Host Monitoring Connection Plugin can also be explicitly loaded by adding the plugin code `efm` to the [`Plugins`](../UsingTheDotNetDataProviderDriver.md#aws-advanced-net-data-provider-driver-parameters) parameter. Enhanced Failure Monitoring is enabled by default when the Host Monitoring Connection Plugin is loaded, but it can be disabled by setting the `FailureDetectionEnabled` parameter to `False`.
+For PostgreSQL, the Host Monitoring Connection Plugin will be loaded by default if the [`Plugins`](../UsingTheDotNetDataProviderDriver.md#connection-plugin-manager-parameters) parameter is not specified. The Host Monitoring Connection Plugin can also be explicitly loaded by adding the plugin code `efm` to the [`Plugins`](../UsingTheDotNetDataProviderDriver.md#connection-plugin-manager-parameters) parameter. Enhanced Failure Monitoring is enabled by default when the Host Monitoring Connection Plugin is loaded, but it can be disabled by setting the `FailureDetectionEnabled` parameter to `false`.
 
 > [!WARNING]\
-> This plugin only works with drivers that support aborting connections from a separate thread. At this moment, this plugin is incompatible with the MySQL Connector.
+> This plugin only works with drivers that support aborting connections from a separate thread. It is not supported with MySQL: with MySqlConnector or MySql.Data, including `efm` in the `Plugins` parameter throws an `InvalidOperationException`. The default plugin list for MySQL does not include `efm`.
 
 > [!IMPORTANT]\
-> The Host Monitoring Plugin creates monitoring threads in the background to monitor all connections established to each cluster instance. The monitoring threads can be cleaned up in two ways:
-> 1. If there are no connections to the cluster instance the thread is monitoring for over a period of time, the Host Monitoring Plugin will automatically terminate the thread. This period of time is adjustable via the `MonitorDisposalTime` parameter.
-> 2. Client applications can manually call `MonitoringThreadContainer.clean_up()` to clean up any dangling resources.
+> The Host Monitoring Plugin runs monitors in the background. Connections to the same host that use the same `FailureDetectionTime`, `FailureDetectionInterval`, and `FailureDetectionCount` values share one monitor. Monitors are cleaned up in two ways:
+> 1. The wrapper disposes each monitor `MonitorDisposalTime` milliseconds after creating it. The next connection that needs a monitor for that host starts a new one.
+> 2. Client applications can call `HostMonitorService.CloseAllMonitors()` (namespace `AwsWrapperDataProvider.Driver.Plugins.Efm`) to dispose all monitors, for example when the application shuts down. The monitors are disposed in the background, so they may still be stopping when the call returns.
 
 ### Enhanced Failure Monitoring Parameters
 
@@ -41,28 +41,28 @@ If a more aggressive approach to failure checking is necessary, all of these par
 | Parameter                  |  Value  | Required | Description                                                                                                  | Default Value |
 |----------------------------|:-------:|:--------:|:-------------------------------------------------------------------------------------------------------------|---------------|
 | `FailureDetectionEnabled`  | Boolean |    No    | Set to `true` to enable Enhanced Failure Monitoring. Set to `false` to disable it.                           | `true`        |
-| `MonitorDisposalTime`      | Integer |    No    | Interval in milliseconds specifying how long to wait before an inactive monitor should be disposed.          | `600000`       |
+| `MonitorDisposalTime`      | Integer |    No    | Time in milliseconds after a monitor is created before it is disposed.                                       | `600000`      |
 | `FailureDetectionCount`    | Integer |    No    | Number of failed connection checks before considering database host as unhealthy.                            | `3`           |
 | `FailureDetectionInterval` | Integer |    No    | Interval in milliseconds between probes to database host.                                                    | `5000`        |
 | `FailureDetectionTime`     | Integer |    No    | Interval in milliseconds between sending a SQL query to the server and the first probe to the database host. | `30000`       |
 
-The Host Monitoring Connection Plugin may create new monitoring connections to check the database host's availability. You can configure these connections with driver-specific configurations by adding the `monitoring-` prefix to the configuration parameters, as in the following example:
+The Host Monitoring Connection Plugin may create new monitoring connections to check the database host's availability. You can configure these connections with driver-specific configurations by adding the `monitoring-` prefix to the configuration parameters. The wrapper removes the prefix before applying the setting to the monitoring connection, and does not pass prefixed settings to your application's connection. The Enhanced Failure Monitoring parameters above are set without the prefix. In the following example, `monitoring-Timeout=5` sets the Npgsql connect timeout of the monitoring connection to 5 seconds:
 
-```dotnet
+```csharp
 AwsWrapperConnection<NpgsqlConnection> connection = new(
-        "Host=database.cluster-xyz.us-east-1.rds.amazonaws.com;
-        Database=mysql;
-        Username=admin;
-        Password=pwd;
-        Plugins=efm;
-        monitoring-FailureDetectionTime=60000;
-        monitoring-FailureDetectionInterval=5000;
-        monitoring-FailureDetectionCount=3;"
-);
+    "Host=database.cluster-xyz.us-east-1.rds.amazonaws.com;" +
+    "Database=postgres;" +
+    "Username=admin;" +
+    "Password=pwd;" +
+    "Plugins=efm;" +
+    "FailureDetectionTime=60000;" +
+    "FailureDetectionInterval=5000;" +
+    "FailureDetectionCount=3;" +
+    "monitoring-Timeout=5;");
 ```
 
 > [!IMPORTANT]\
-> **If specifying a monitoring- prefixed timeout, always ensure you provide a non-zero timeout value**
+> **If specifying a monitoring- prefixed timeout, always ensure you provide a non-zero timeout value.** A value of `0` disables the timeout, so the monitor can wait indefinitely when it reconnects to an unavailable host.
 
 >[!WARNING]\
 > Warnings About Usage of the AWS Advanced .NET Data Provider Wrapper with RDS Proxy
