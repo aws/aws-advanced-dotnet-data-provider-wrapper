@@ -92,6 +92,7 @@ public class DialectProvider
     private readonly PluginService pluginService;
     private readonly Dictionary<string, string> properties;
     private IDialect? dialect;
+    private string? endpointCacheKey;
     internal bool CanUpdate = false;
 
     public DialectProvider(PluginService pluginService, Dictionary<string, string> props)
@@ -109,16 +110,19 @@ public class DialectProvider
     {
         this.dialect = null;
         this.CanUpdate = false;
+        this.endpointCacheKey = null;
 
         if (PropertyDefinition.TargetDialect.GetString(this.properties) is { } customDialectTypeName &&
             !string.IsNullOrEmpty(customDialectTypeName))
         {
             Type? customDialectType = Type.GetType(customDialectTypeName);
-            return GetDialectFromType(customDialectType) ??
+            this.dialect = GetDialectFromType(customDialectType) ??
                    throw new InvalidOperationException(string.Format(Resources.Error_FailedToInstantiateDialect, customDialectTypeName));
+            return this.dialect;
         }
 
         string host = PropertyDefinition.Host.GetString(this.properties) ?? throw new ArgumentException(Resources.Error_ConnectionUrlMissing);
+        int port = HostSpec.NoPort;
         IList<HostSpec> hosts = ConnectionPropertiesUtils.GetHostsFromProperties(
             this.properties,
             this.pluginService.HostSpecBuilder,
@@ -126,9 +130,16 @@ public class DialectProvider
         if (hosts.Count != 0)
         {
             host = hosts.First().Host;
+            port = hosts.First().Port;
         }
 
-        if (KnownEndpointDialects.TryGetValue(host.ToLowerInvariant(), out IDialect? cachedDialect) && cachedDialect != null)
+        string targetConnectionType = PropertyDefinition.TargetConnectionType.GetString(this.properties)! ?? throw new InvalidCastException("Target connection type not found.");
+        string targetDatasourceType = ConnectionToDatasourceMap
+            .FirstOrDefault(kvp => targetConnectionType.Contains(kvp.Key))
+            .Value ?? UnknownDataSource;
+
+        this.endpointCacheKey = GetEndpointCacheKey(targetDatasourceType, host, port);
+        if (KnownEndpointDialects.TryGetValue(this.endpointCacheKey, out IDialect? cachedDialect) && cachedDialect != null)
         {
             Logger.LogDebug(Resources.DialectProvider_GuessDialect_CacheDialect, cachedDialect.GetType().FullName);
             this.dialect = cachedDialect;
@@ -136,11 +147,6 @@ public class DialectProvider
         }
 
         RdsUrlType rdsUrlType = RdsUtils.IdentifyRdsType(host);
-        string targetConnectionType = PropertyDefinition.TargetConnectionType.GetString(this.properties)! ?? throw new InvalidCastException("Target connection type not found.");
-        string targetDatasourceType = ConnectionToDatasourceMap
-            .FirstOrDefault(kvp => targetConnectionType.Contains(kvp.Key))
-            .Value ?? UnknownDataSource;
-
         Type dialectType = DialectTypeMap.GetValueOrDefault((rdsUrlType, targetDatasourceType), typeof(UnknownDialect));
         this.dialect = KnownDialectsByType[dialectType];
         Logger.LogDebug(Resources.DialectProvider_GuessDialect_ResultDialect, this.dialect.GetType().FullName);
@@ -153,10 +159,14 @@ public class DialectProvider
     {
         Logger.LogDebug(Resources.DialectProvider_UpdateDialectAsync_CurrentDialectConnectionType, currDialect.GetType().FullName, connection.GetType().FullName);
 
-        if (!this.CanUpdate && this.dialect != null)
+        // CanUpdate is only true after GuessDialect guessed the dialect from the endpoint. Otherwise the dialect
+        // was pinned (CustomDialect or a configuration profile), came from the endpoint cache, or was already
+        // confirmed, and it is used as-is without running detection queries.
+        if (!this.CanUpdate)
         {
-            Logger.LogDebug(Resources.DialectProvider_UpdateDialectAsync_ExistingDialect, this.dialect.GetType().FullName, this.CanUpdate);
-            return this.dialect;
+            IDialect existingDialect = this.dialect ?? currDialect;
+            Logger.LogDebug(Resources.DialectProvider_UpdateDialectAsync_ExistingDialect, existingDialect.GetType().FullName, this.CanUpdate);
+            return existingDialect;
         }
 
         IList<Type> dialectCandidates = currDialect.DialectUpdateCandidates;
@@ -192,6 +202,7 @@ public class DialectProvider
             if (await currDialect.IsDialect(connection))
             {
                 Logger.LogDebug(Resources.DialectProvider_UpdateDialectAsync_CurrentDialectValid, currDialect.GetType().FullName);
+                this.dialect = currDialect;
                 this.CacheEndpointDialect(currDialect);
                 this.CanUpdate = false;
                 return currDialect;
@@ -212,15 +223,25 @@ public class DialectProvider
             throw new ArgumentException(Resources.Error_UnableToFindValidDialectType);
         }
 
+        this.dialect = currDialect;
         this.CanUpdate = false;
         return currDialect;
     }
 
+    // The engine and port are part of the key because one host name can front different databases in
+    // the same process, e.g. MySQL and PostgreSQL both on localhost, or port-forwards to different clusters.
+    private static string GetEndpointCacheKey(string datasourceType, string host, int port) =>
+        $"{datasourceType}://{host.ToLowerInvariant()}:{port}";
+
     private void CacheEndpointDialect(IDialect dialect)
     {
-        string host = this.pluginService.OriginalHostSpec?.Host
-                      ?? PropertyDefinition.Host.GetString(this.properties)!;
-        KnownEndpointDialects.Set(host.ToLowerInvariant(), dialect, EndpointCacheExpiration);
+        // GuessDialect sets the key only when it detects the dialect from the endpoint. A dialect pinned
+        // through TargetDialect or a configuration profile is never cached, so it can't leak to other
+        // connections to the same endpoint that don't pin it.
+        if (this.endpointCacheKey != null)
+        {
+            KnownEndpointDialects.Set(this.endpointCacheKey, dialect, EndpointCacheExpiration);
+        }
     }
 
     private static IDialect? GetDialectFromType(Type? dialectType)
