@@ -51,10 +51,10 @@ This option is preferred because it minimizes the risk of accidentally writing o
     ```
 2. Then create our test application users.
     ```bash
-    mysql> CREATE USER 'app1'@'%' IDENTIFIED BY 'Amaz0n1an_';  
+    mysql> CREATE USER 'app1'@'%' IDENTIFIED BY '<password>';  
     Query OK, 0 rows affected (0.06 sec)
     
-    mysql> CREATE USER 'app2'@'%' IDENTIFIED BY 'Amaz0n1an_';  
+    mysql> CREATE USER 'app2'@'%' IDENTIFIED BY '<password>';  
     Query OK, 0 rows affected (0.07 sec)
     
     mysql> SHOW GRANTS FOR 'app1'@'%';  
@@ -88,11 +88,11 @@ First modify the cluster parameter group to add the role `rds_topology_role` we 
 
 ```bash
 mysql> select @@global.mandatory_roles;  
-+--------------------------+  
-| @@global.mandatory_roles |  
-+--------------------------+  
-| rds_topology_role |  
-+--------------------------+  
++--------------------------+
+| @@global.mandatory_roles |
++--------------------------+
+| rds_topology_role        |
++--------------------------+
 1 row in set (0.06 sec)
 
 ```
@@ -101,11 +101,11 @@ When the application users connect, they will see that the role will be granted 
 
 ```bash
 mysql> SELECT CURRENT_USER();  
-+----------------+  
-| CURRENT_USER() |  
-+----------------+  
-| app1@% |  
-+----------------+  
++----------------+
+| CURRENT_USER() |
++----------------+
+| app1@%         |
++----------------+
 1 row in set (0.07 sec)
 
 mysql> SHOW GRANTS \G  
@@ -116,7 +116,7 @@ Grants for app1@%: GRANT `rds_topology_role`@`%` TO `app1`@`%`
 2 rows in set (0.06 sec)
 
 mysql> SELECT * FROM mysql.rds_topology;  
-ERROR 1142 (42000): SELECT command denied to user 'app1'@'172.44.75.29'   
+ERROR 1142 (42000): SELECT command denied to user 'app1'@'10.0.1.23'   
 for table 'rds_topology'
 ```
 
@@ -141,14 +141,12 @@ Grants for app1@%: GRANT `rds_topology_role`@`%` TO `app1`@`%`
 3 rows in set (0.06 sec)
 
 mysql> SELECT * FROM mysql.rds_topology;  
-+------------+----------------------------------------------------------------------------+------+------------------------------+-----------+---------+  
-| id | endpoint | port | role | status | version |  
-+------------+----------------------------------------------------------------------------+------+------------------------------+-----------+---------+  
-| 1116047085 | bgd113287-green-adbzs8.cluster-cyfc0ofzobmh.us-east-1-qa.rds.amazonaws.com | 3306 |
-BLUE_GREEN_DEPLOYMENT_TARGET | AVAILABLE | 1.0 |  
-| 1125403360 | bgd113287.cluster-cyfc0ofzobmh.us-east-1-qa.rds.amazonaws.com | 3306 | BLUE_GREEN_DEPLOYMENT_SOURCE |
-AVAILABLE | 1.0 |  
-+------------+----------------------------------------------------------------------------+------+------------------------------+-----------+---------+  
++------------+-----------------------------------------------------------------+------+------------------------------+-----------+---------+
+| id         | endpoint                                                        | port | role                         | status    | version |
++------------+-----------------------------------------------------------------+------+------------------------------+-----------+---------+
+| 1116047085 | my-cluster-green-abc123.cluster-xyz.us-east-1.rds.amazonaws.com | 3306 | BLUE_GREEN_DEPLOYMENT_TARGET | AVAILABLE | 1.0     |
+| 1125403360 | my-cluster.cluster-xyz.us-east-1.rds.amazonaws.com              | 3306 | BLUE_GREEN_DEPLOYMENT_SOURCE | AVAILABLE | 1.0     |
++------------+-----------------------------------------------------------------+------+------------------------------+-----------+---------+
 2 rows in set (0.06 sec)
 
 ```
@@ -166,11 +164,11 @@ enable `activate_all_roles_on_login`.
 
 ```bash
 mysql> SELECT @@global.activate_all_roles_on_login, @@global.mandatory_roles;  
-+--------------------------------------+--------------------------+  
-| @@global.activate_all_roles_on_login | @@global.mandatory_roles |  
-+--------------------------------------+--------------------------+  
-| 1 | rds_topology_role |  
-+--------------------------------------+--------------------------+  
++--------------------------------------+--------------------------+
+| @@global.activate_all_roles_on_login | @@global.mandatory_roles |
++--------------------------------------+--------------------------+
+| 1                                    | rds_topology_role        |
++--------------------------------------+--------------------------+
 1 row in set (0.06 sec)
 ```
 
@@ -187,13 +185,11 @@ Grants for app1@%: GRANT `rds_topology_role`@`%` TO `app1`@`%`
 3 rows in set (0.06 sec)
 
 mysql> SELECT * FROM mysql.rds_topology;  
-+------------+----------------------------------------------------------------------------+------+------------------------------+-----------+---------+  
-| id | endpoint | port | role | status | version |  
-+------------+----------------------------------------------------------------------------+------+------------------------------+-----------+---------+  
-| 1116047085 | bgd113287-green-adbzs8.cluster-cyfc0ofzobmh.us-east-1-qa.rds.amazonaws.com | 3306 |
-BLUE_GREEN_DEPLOYMENT_TARGET | AVAILABLE | 1.0 |  
-| 1125403360 | bgd113287.cluster-cyfc0ofzobmh.us-east-1-qa.rds.amazonaws.com | 3306 | BLUE_GREEN_DEPLOYMENT_SOURCE |
-AVAILABLE | 1.0 |  
-+------------+----------------------------------------------------------------------------+------+------------------------------+-----------+---------+  
-2 rows in set (0.06 sec)Ò
++------------+-----------------------------------------------------------------+------+------------------------------+-----------+---------+
+| id         | endpoint                                                        | port | role                         | status    | version |
++------------+-----------------------------------------------------------------+------+------------------------------+-----------+---------+
+| 1116047085 | my-cluster-green-abc123.cluster-xyz.us-east-1.rds.amazonaws.com | 3306 | BLUE_GREEN_DEPLOYMENT_TARGET | AVAILABLE | 1.0     |
+| 1125403360 | my-cluster.cluster-xyz.us-east-1.rds.amazonaws.com              | 3306 | BLUE_GREEN_DEPLOYMENT_SOURCE | AVAILABLE | 1.0     |
++------------+-----------------------------------------------------------------+------+------------------------------+-----------+---------+
+2 rows in set (0.06 sec)
 ```

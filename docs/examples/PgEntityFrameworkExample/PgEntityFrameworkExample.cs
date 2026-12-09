@@ -71,12 +71,18 @@ public class PgEntityFrameworkExample
         const string connectionString = "Host=<endpoint>;" +
                                         "Database=<db name>;" +
                                         "Username=<user>;" +
-                                        "Password=<password>;" +
-                                        "Plugins=failover,initialConnection;";
+                                        "Password=<password>;";
+
+        // The wrapper reads this string, including wrapper settings such as Plugins. The Npgsql
+        // EF Core provider parses its own string in some configurations (for example, with MapEnum)
+        // and rejects keys it does not recognize, so it gets connectionString, which has the same
+        // settings without the wrapper ones.
+        const string wrapperConnectionString = connectionString +
+                                               "Plugins=failover,initialConnection;";
 
         return new DbContextOptionsBuilder<ProductDbContext>()
             .UseAwsWrapperNpgsql(
-                connectionString,
+                wrapperConnectionString,
                 wrappedOptions => wrappedOptions.UseNpgsql(connectionString))
             .Options;
     }

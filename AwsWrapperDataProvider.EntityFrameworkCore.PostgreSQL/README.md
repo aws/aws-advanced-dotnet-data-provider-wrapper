@@ -15,9 +15,18 @@ This project depends on:
 Configure your DbContext to use the AWS Wrapper:
 
 ```csharp
+// The wrapper reads this string, including wrapper settings such as Plugins.
+var wrapperConnectionString = "Host=<endpoint>;Database=<db name>;Username=<user>;Password=<password>;" +
+                              "Plugins=initialConnection,failover,efm;";
+
+// The Npgsql EF Core provider parses this string itself in some configurations (for example,
+// when you call MapEnum) and rejects keys it does not recognize, such as Plugins, so pass it
+// the same settings without the wrapper ones.
+var connectionString = "Host=<endpoint>;Database=<db name>;Username=<user>;Password=<password>;";
+
 services.AddDbContext<MyDbContext>(options =>
     options.UseAwsWrapperNpgsql(
-        connectionString,
+        wrapperConnectionString,
         wrappedOptions => wrappedOptions.UseNpgsql(connectionString)));
 ```
 
