@@ -51,6 +51,8 @@ public class DialectProvider
         { typeof(GlobalAuroraPgDialect), new GlobalAuroraPgDialect() },
         { typeof(RdsMultiAzDbClusterMySqlDialect), new RdsMultiAzDbClusterMySqlDialect() },
         { typeof(RdsMultiAzDbClusterPgDialect), new RdsMultiAzDbClusterPgDialect() },
+        { typeof(AuroraDbClusterGroupMySqlDialect), new AuroraDbClusterGroupMySqlDialect() },
+        { typeof(AuroraDbClusterGroupPgDialect), new AuroraDbClusterGroupPgDialect() },
         { typeof(UnknownDialect), new UnknownDialect() },
     };
 
@@ -70,8 +72,8 @@ public class DialectProvider
         { (RdsUrlType.RdsProxy, PgDataSource), typeof(RdsPgDialect) },
         { (RdsUrlType.RdsInstance, PgDataSource), typeof(RdsPgDialect) },
         { (RdsUrlType.RdsAuroraLimitlessDbShardGroup, PgDataSource), typeof(AuroraPgDialect) },
-        { (RdsUrlType.RdsClusterGroupWriter, PgDataSource), typeof(RdsPgDialect) },
-        { (RdsUrlType.RdsClusterGroupReader, PgDataSource), typeof(RdsPgDialect) },
+        { (RdsUrlType.RdsClusterGroupWriter, PgDataSource), typeof(AuroraDbClusterGroupPgDialect) },
+        { (RdsUrlType.RdsClusterGroupReader, PgDataSource), typeof(AuroraDbClusterGroupPgDialect) },
         { (RdsUrlType.RdsDataGroupWriter, PgDataSource), typeof(RdsPgDialect) },
         { (RdsUrlType.RdsDataGroupReader, PgDataSource), typeof(RdsPgDialect) },
         { (RdsUrlType.Other, PgDataSource), typeof(PgDialect) },
@@ -82,8 +84,8 @@ public class DialectProvider
         { (RdsUrlType.RdsCustomCluster, MySqlDataSource), typeof(AuroraMySqlDialect) },
         { (RdsUrlType.RdsProxy, MySqlDataSource), typeof(RdsMySqlDialect) },
         { (RdsUrlType.RdsInstance, MySqlDataSource), typeof(RdsMySqlDialect) },
-        { (RdsUrlType.RdsClusterGroupWriter, MySqlDataSource), typeof(RdsMySqlDialect) },
-        { (RdsUrlType.RdsClusterGroupReader, MySqlDataSource), typeof(RdsMySqlDialect) },
+        { (RdsUrlType.RdsClusterGroupWriter, MySqlDataSource), typeof(AuroraDbClusterGroupMySqlDialect) },
+        { (RdsUrlType.RdsClusterGroupReader, MySqlDataSource), typeof(AuroraDbClusterGroupMySqlDialect) },
         { (RdsUrlType.RdsDataGroupWriter, MySqlDataSource), typeof(RdsMySqlDialect) },
         { (RdsUrlType.RdsDataGroupReader, MySqlDataSource), typeof(RdsMySqlDialect) },
         { (RdsUrlType.Other, MySqlDataSource), typeof(MySqlDialect) },
@@ -151,7 +153,7 @@ public class DialectProvider
         this.dialect = KnownDialectsByType[dialectType];
         Logger.LogDebug(Resources.DialectProvider_GuessDialect_ResultDialect, this.dialect.GetType().FullName);
 
-        this.CanUpdate = true;
+        this.CanUpdate = this.dialect.DialectUpdateCandidates.Count > 0;
         return this.dialect;
     }
 
