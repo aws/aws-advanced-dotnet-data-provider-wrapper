@@ -86,14 +86,14 @@ public class DialectProviderTests
             {
                 { PropertyDefinition.Host.Name, "group-test-name.rw-XYZ.db-cluster-group.us-east-2.rds.amazonaws.com" },
                 { PropertyDefinition.TargetConnectionType.Name, typeof(NpgsqlConnection).AssemblyQualifiedName! },
-            }, typeof(RdsPgDialect)
+            }, typeof(AuroraDbClusterGroupPgDialect)
         },
         {
             new Dictionary<string, string>
             {
                 { PropertyDefinition.Host.Name, "group-test-name.ro-XYZ.db-cluster-group.us-east-2.rds.amazonaws.com" },
                 { PropertyDefinition.TargetConnectionType.Name, typeof(MySqlConnection).AssemblyQualifiedName! },
-            }, typeof(RdsMySqlDialect)
+            }, typeof(AuroraDbClusterGroupMySqlDialect)
         },
         {
             new Dictionary<string, string>
@@ -456,6 +456,36 @@ public class DialectProviderTests
         IDialect updated = await provider.UpdateDialectAsync(this.mockConnection, profileDialect);
 
         Assert.Same(profileDialect, updated);
+        Assert.Empty(executed);
+    }
+
+    public static TheoryData<string, Type, Type> ClusterGroupRoutingEndpointData =>
+        new()
+        {
+            { "rw-", typeof(NpgsqlConnection), typeof(AuroraDbClusterGroupPgDialect) },
+            { "ro-", typeof(NpgsqlConnection), typeof(AuroraDbClusterGroupPgDialect) },
+            { "rw-", typeof(MySqlConnection), typeof(AuroraDbClusterGroupMySqlDialect) },
+            { "ro-", typeof(MySqlConnection), typeof(AuroraDbClusterGroupMySqlDialect) },
+        };
+
+    [Theory]
+    [Trait("Category", "Unit")]
+    [MemberData(nameof(ClusterGroupRoutingEndpointData))]
+    public async Task UpdateDialect_ClusterGroupRoutingEndpoint_UsesDialectWithoutDetection(
+        string dnsPrefix,
+        Type connectionType,
+        Type expectedDialect)
+    {
+        DialectProvider provider = CreateProvider(
+            $"group-{Guid.NewGuid():N}.{dnsPrefix}xyz.db-cluster-group.us-east-2.rds.amazonaws.com",
+            connectionType);
+        IDialect guessed = provider.GuessDialect();
+        List<string> executed = this.MockRdsMySqlAndRecordQueries();
+
+        IDialect updated = await provider.UpdateDialectAsync(this.mockConnection, guessed);
+
+        Assert.IsType(expectedDialect, updated);
+        Assert.Empty(updated.DialectUpdateCandidates);
         Assert.Empty(executed);
     }
 

@@ -5,6 +5,10 @@ The AWS Advanced .NET Data Provider Wrapper is a wrapper that requires an underl
 
 By default, the database dialect is determined automatically based on the connection details (for example, the type of the underlying connection and the shape of the host endpoint). If the dialect cannot be fully resolved before connecting, the wrapper refines its choice after establishing the first connection by querying the server.
 
+An [Aurora DB cluster group](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/databaseclustergroups.html) routing endpoint (`.rw-` or `.ro-` under `.db-cluster-group.`) is an exception.
+The routing layer forwards each statement to the member cluster that holds the data, so a query against it would describe that member rather than the router.
+The wrapper resolves these endpoints to `AuroraDbClusterGroupPgDialect` or `AuroraDbClusterGroupMySqlDialect` before connecting and does not query the server to refine them, which keeps the routing endpoint as the only host.
+
 ## Configuration Parameters
 | Name            | Required             | Description                                                                                                     | Example                                                                                                                                                                            |
 |-----------------|----------------------|-----------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
@@ -22,11 +26,13 @@ The following database dialects are built into the wrapper. The wrapper selects 
 | `AuroraMySqlDialect`              | [Aurora MySQL](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/CHAP_GettingStartedAurora.html)                                         |
 | `GlobalAuroraMySqlDialect`        | [Aurora Global Database MySQL](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-global-database-getting-started.html)            |
 | `RdsMultiAzDbClusterMySqlDialect` | [Amazon RDS MySQL Multi-AZ DB Cluster Deployments](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/multi-az-db-clusters-concepts.html)       |
+| `AuroraDbClusterGroupMySqlDialect` | [Aurora MySQL DB cluster group routing endpoint](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/databaseclustergroups-connection-management.html) |
 | `RdsMySqlDialect`                 | Amazon RDS MySQL                                                                                                                                    |
 | `MySqlDialect`                    | MySQL                                                                                                                                               |
 | `AuroraPgDialect`                 | [Aurora PostgreSQL](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/CHAP_GettingStartedAurora.html)                                    |
 | `GlobalAuroraPgDialect`           | [Aurora Global Database PostgreSQL](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-global-database-getting-started.html)       |
 | `RdsMultiAzDbClusterPgDialect`    | [Amazon RDS PostgreSQL Multi-AZ DB Cluster Deployments](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/multi-az-db-clusters-concepts.html)  |
+| `AuroraDbClusterGroupPgDialect`   | [Aurora PostgreSQL DB cluster group routing endpoint](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/databaseclustergroups-connection-management.html) |
 | `RdsPgDialect`                    | Amazon RDS PostgreSQL                                                                                                                               |
 | `PgDialect`                       | PostgreSQL                                                                                                                                          |
 | `UnknownDialect`                  | Unknown. Although this dialect exists, do not set it explicitly as it will result in errors.                                                        |
