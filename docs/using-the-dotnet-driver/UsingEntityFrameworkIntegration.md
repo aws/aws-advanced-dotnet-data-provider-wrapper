@@ -25,10 +25,21 @@ Both wrapper packages require Entity Framework Core 10, so the minimum versions 
 ### MySQL
 
 ```csharp
+// The wrapper reads this string, including wrapper settings such as Plugins.
+var wrapperConnectionString = "Server=<endpoint>;Database=<db name>;User ID=<user>;Password=<password>;" +
+                              "Plugins=initialConnection,failover;";
+
+// The MySQL EF Core provider parses this string itself and rejects keys it does not
+// recognize, such as Plugins, so pass it the same settings without the wrapper ones.
+var connectionString = "Server=<endpoint>;Database=<db name>;User ID=<user>;Password=<password>;";
+
 services.AddDbContext<MyDbContext>(options =>
     options.UseAwsWrapperMySql(
-        connectionString,
-        wrappedOptions => wrappedOptions.UseMySql(connectionString)));
+        wrapperConnectionString,
+        wrappedOptions => wrappedOptions.UseMySql(
+            connectionString,
+            // Set this to your database's MySQL version.
+            new MySqlServerVersion(new Version(8, 0, 36)))));
 ```
 
 See the package [README](../../AwsWrapperDataProvider.EntityFrameworkCore.MySqlConnector/README.md) for additional configuration, including registering custom EF Core MySQL providers.
@@ -36,9 +47,18 @@ See the package [README](../../AwsWrapperDataProvider.EntityFrameworkCore.MySqlC
 ### PostgreSQL
 
 ```csharp
+// The wrapper reads this string, including wrapper settings such as Plugins.
+var wrapperConnectionString = "Host=<endpoint>;Database=<db name>;Username=<user>;Password=<password>;" +
+                              "Plugins=initialConnection,failover,efm;";
+
+// The Npgsql EF Core provider parses this string itself in some configurations (for example,
+// when you call MapEnum) and rejects keys it does not recognize, such as Plugins, so pass it
+// the same settings without the wrapper ones.
+var connectionString = "Host=<endpoint>;Database=<db name>;Username=<user>;Password=<password>;";
+
 services.AddDbContext<MyDbContext>(options =>
     options.UseAwsWrapperNpgsql(
-        connectionString,
+        wrapperConnectionString,
         wrappedOptions => wrappedOptions.UseNpgsql(connectionString)));
 ```
 

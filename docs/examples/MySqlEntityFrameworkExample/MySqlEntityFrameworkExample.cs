@@ -79,12 +79,17 @@ public class MySqlEntityFrameworkExample
         const string connectionString = "Server=<endpoint>;" +
                                         "Database=<db name>;" +
                                         "User Id=<user>;" +
-                                        "Password=<password>;" +
-                                        "Plugins=failover,initialConnection;";
+                                        "Password=<password>;";
+
+        // The wrapper reads this string, including wrapper settings such as Plugins. The MySQL
+        // EF Core provider parses its own string and rejects keys it does not recognize, so it
+        // gets connectionString, which has the same settings without the wrapper ones.
+        const string wrapperConnectionString = connectionString +
+                                               "Plugins=failover,initialConnection;";
 
         return new DbContextOptionsBuilder<ProductDbContext>()
             .UseAwsWrapperMySql(
-                connectionString,
+                wrapperConnectionString,
                 wrappedOptions => wrappedOptions.UseMySql(
                     connectionString,
                     new MySqlServerVersion("9.0.0")))
