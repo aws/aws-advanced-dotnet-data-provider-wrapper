@@ -3,13 +3,30 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres to [Semantic Versioning](https://semver.org/#semantic-versioning-200).
 
-## [Unreleased]
+## [3.1.0] - 2026-12-10
 
 ### :magic_wand: Added
 - The [Connection Lifetime Plugin](./docs/using-the-dotnet-driver/using-plugins/UsingTheConnectionLifetimePlugin.md) (`connectionLifetime`), which closes the physical connection or reconnects to the host in the connection string once it has been in use for `ConnectionLifetimeMs` ([PR #368](https://github.com/aws/aws-advanced-dotnet-data-provider-wrapper/pull/368)).
+- Support for [Aurora data group](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-data-groups.html) and [database cluster group for Aurora](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/databaseclustergroups.html) endpoints, both of which are in preview ([PR #365](https://github.com/aws/aws-advanced-dotnet-data-provider-wrapper/pull/365), [PR #373](https://github.com/aws/aws-advanced-dotnet-data-provider-wrapper/pull/373)):
+  - The wrapper recognizes the writer and reader forms of both endpoints and parses the AWS region from them, so `iam`, `okta` and `federatedAuth` need no `IamRegion` at a data group endpoint.
+  - A DB cluster group routing endpoint resolves to `AuroraDbClusterGroupPgDialect` or `AuroraDbClusterGroupMySqlDialect` before connecting, and the wrapper runs no dialect detection query against it, because the routing layer would answer for a member cluster rather than the router.
+  - Neither endpoint leads to a fixed set of instances, so the topology-based plugins are not compatible with them and `Plugins` has to be set explicitly. See [Aurora Data Groups and DB Cluster Groups](./docs/README.md#aurora-data-groups-and-db-cluster-groups) for the incompatible plugins and the two target drivers that need a connection string change.
+- A [configuration assistant skill](./docs/using-the-dotnet-driver/ConfiguringWithAITools.md) for AI coding tools, which documents every plugin, parameter, default, dialect and package of the release so an assistant can build, review or troubleshoot a wrapper configuration ([PR #355](https://github.com/aws/aws-advanced-dotnet-data-provider-wrapper/pull/355)).
+- A page on [granting permissions to a non-admin MySQL user](./docs/using-the-dotnet-driver/using-plugins/GrantingPermissionsToNonAdminUserInMySQL.md), which the Blue/Green plugin page links ([PR #356](https://github.com/aws/aws-advanced-dotnet-data-provider-wrapper/pull/356)).
 
 ### :bug: Fixed
 - Disposing a transaction with `DisposeAsync` without committing or rolling back left the wrapper treating the connection as still in a transaction, so the Connection Lifetime Plugin deferred its action indefinitely and read/write splitting refused to switch hosts ([PR #368](https://github.com/aws/aws-advanced-dotnet-data-provider-wrapper/pull/368)).
+- A `CancellationToken` passed to an asynchronous call was not honored, so cancelling an operation did not stop it ([PR #357](https://github.com/aws/aws-advanced-dotnet-data-provider-wrapper/pull/357)).
+- The dialect cache was keyed on the host name alone, so one host name serving both a MySQL and a PostgreSQL database in the same process gave the second connection the first one's dialect. The key now includes the target driver's engine and the port ([PR #369](https://github.com/aws/aws-advanced-dotnet-data-provider-wrapper/pull/369)).
+- A dialect confirmed on the current-dialect-valid path was not cached, so every later connection to the same endpoint repeated the detection queries ([Issue #361](https://github.com/aws/aws-advanced-dotnet-data-provider-wrapper/issues/361), [PR #364](https://github.com/aws/aws-advanced-dotnet-data-provider-wrapper/pull/364)).
+- `IamDefaultPort` left unset made the IAM plugin sign the token for the dialect's default port, so a database listening on another port rejected the token. The plugin now uses the port from the connection string before falling back to the dialect default ([PR #366](https://github.com/aws/aws-advanced-dotnet-data-provider-wrapper/pull/366)).
+- `AwsWrapperDataReader.GetFieldValue<T>` was not forwarded to the target reader ([PR #363](https://github.com/aws/aws-advanced-dotnet-data-provider-wrapper/pull/363)).
+- The draft release carried loose DLLs instead of the `.nupkg` files ([PR #348](https://github.com/aws/aws-advanced-dotnet-data-provider-wrapper/pull/348)).
+- Documentation that disagreed with the source: the default `Plugins` value, the `EnableConnectFailover` default, the Host Monitoring Plugin's `MonitorDisposalTime` parameter and its monitor cleanup call, the Aurora Initial Connection Strategy Plugin's `InitialConnectionReaderHostSelectorStrategy` parameter, `HttpClientConnectTimeout` and a non-existent `SSLInsecure` parameter on the federated and Okta pages, the Okta plugin's package name and its required `AppId`, the assembly-qualified form `TargetConnectionType` requires, and the Entity Framework Core MySQL example ([PR #356](https://github.com/aws/aws-advanced-dotnet-data-provider-wrapper/pull/356)).
+
+### :crab: Changed
+- The target driver and framework dependencies move up: Npgsql to 10.0.4, MySql.Data to 26.10.0, MySqlConnector to 3.0.0, NHibernate to 5.7.1, Entity Framework Core to 10.0.16, `Npgsql.EntityFrameworkCore.PostgreSQL` to 10.0.4, `Microting.EntityFrameworkCore.MySql` to 10.0.14, and the `Microsoft.Extensions.*` and `AWSSDK.*` packages to their current releases ([PR #358](https://github.com/aws/aws-advanced-dotnet-data-provider-wrapper/pull/358), [PR #371](https://github.com/aws/aws-advanced-dotnet-data-provider-wrapper/pull/371)). MySqlConnector crosses a major version, so an application pinned to MySqlConnector 2.x has to move up to use `AWS.AdvancedDotnetDataProviderWrapper.Dialect.MySqlConnector` 3.1.0.
+- `AwsWrapperDataProvider.Telemetry.XRay` is part of `AwsWrapperDataProvider.sln`, so a solution build builds it ([PR #354](https://github.com/aws/aws-advanced-dotnet-data-provider-wrapper/pull/354)).
 
 ## [3.0.0] - 2026-09-28
 
@@ -157,4 +174,4 @@ The AWS Advanced .NET Data Provider Wrapper is complementary to existing .NET da
 [2.1.0]: https://github.com/aws/aws-advanced-dotnet-data-provider-wrapper/compare/2.0.0...2.1.0
 [2.2.0]: https://github.com/aws/aws-advanced-dotnet-data-provider-wrapper/compare/2.1.0...2.2.0
 [3.0.0]: https://github.com/aws/aws-advanced-dotnet-data-provider-wrapper/compare/2.2.0...3.0.0
-[Unreleased]: https://github.com/aws/aws-advanced-dotnet-data-provider-wrapper/compare/3.0.0...HEAD
+[3.1.0]: https://github.com/aws/aws-advanced-dotnet-data-provider-wrapper/compare/3.0.0...3.1.0
