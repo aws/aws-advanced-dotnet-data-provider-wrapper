@@ -98,7 +98,6 @@ public class AuroraTestUtility {
   private String dbUsername;
   private String dbPassword;
   private String limitlessDbShardGroupIdentifier;
-  private static final String limitlessDbEngineVersion = "16.4-limitless";
   private static final double minAcu = 2.0;
   private static final double maxAcu = 128.0;
   private final String monitoringRoleArn = System.getenv("AWS_RDS_MONITORING_ROLE_ARN");
