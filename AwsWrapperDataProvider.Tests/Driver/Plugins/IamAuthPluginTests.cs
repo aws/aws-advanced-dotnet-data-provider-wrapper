@@ -24,11 +24,13 @@ using AwsWrapperDataProvider.Driver.TargetConnectionDialects;
 using AwsWrapperDataProvider.Driver.Utils;
 using AwsWrapperDataProvider.Driver.Utils.Telemetry;
 using AwsWrapperDataProvider.Plugin.Iam.Iam;
+using AwsWrapperDataProvider.Tests.Driver.Auth;
 using Microsoft.Extensions.Caching.Memory;
 using Moq;
 
 namespace AwsWrapperDataProvider.Tests.Driver.Plugins;
 
+[Collection(AwsCredentialsHandlerCollection.Name)]
 public class IamAuthPluginTests : IDisposable
 {
     private static readonly string User = "iam-user";
@@ -36,13 +38,17 @@ public class IamAuthPluginTests : IDisposable
     private static readonly string Host = $"fake.host.{Region}.rds.amazonaws.com";
     private static readonly int Port = 5432;
 
+    // The identity the plugin derives when no credentials handler is registered.
+    private static readonly string DefaultChainIdentity =
+        AwsCredentialsManager.GetCredentialsIdentityAsync(null).GetAwaiter().GetResult();
+
     private readonly IamAuthPlugin iamAuthPlugin;
     private readonly Mock<IPluginService> mockPluginService;
     private readonly Dictionary<string, string> props = [];
     private readonly Mock<IIamTokenUtility> mockIamTokenUtility;
     private readonly HostSpec hostSpec = new(Host, Port, HostRole.Writer, HostAvailability.Available);
     private readonly string iamTokenUtilityGeneratedToken = "generated-token";
-    private readonly string cacheKey = GetCacheKey(User, Host, Port, Region);
+    private readonly string cacheKey = GetCacheKey(User, Host, Port, Region, DefaultChainIdentity);
     private readonly Mock<ADONetDelegate<DbConnection>> methodFunc;
 
     public IamAuthPluginTests()
@@ -63,8 +69,9 @@ public class IamAuthPluginTests : IDisposable
         this.mockPluginService.Setup(s => s.TelemetryFactory).Returns(NullTelemetryFactory.Instance);
 
         this.mockIamTokenUtility.Setup(
-            utility => utility.GetCacheKey(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<string>()))
-            .Returns((string user, string hostname, int port, string region) => GetCacheKey(user, hostname, port, region));
+            utility => utility.GetCacheKey(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<string>()))
+            .Returns((string user, string hostname, int port, string region, string credentialsIdentity) =>
+                GetCacheKey(user, hostname, port, region, credentialsIdentity));
         this.mockIamTokenUtility.Setup(
             utility => utility.GenerateAuthenticationTokenAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<AWSCredentials?>()))
             .ReturnsAsync(() => this.iamTokenUtilityGeneratedToken);
@@ -249,25 +256,124 @@ public class IamAuthPluginTests : IDisposable
 
     [Fact]
     [Trait("Category", "Unit")]
-    public async Task OpenConnection_WithCachedToken_DoesNotInvokeHandler()
+    public async Task OpenConnection_WithCachedToken_InvokesHandlerAndServesCachedToken()
     {
-        IamAuthPlugin.IamTokenCache.Set(this.cacheKey, "cached-token", TimeSpan.FromDays(999));
+        var credentials = new BasicAWSCredentials("access", "secret");
+        IamAuthPlugin.IamTokenCache.Set(
+            GetCacheKey(User, Host, Port, Region, await AwsCredentialsManager.GetCredentialsIdentityAsync(credentials)),
+            "cached-token",
+            TimeSpan.FromDays(999));
 
         bool handlerInvoked = false;
         AwsCredentialsManager.SetCustomHandler((_, _) =>
         {
             handlerInvoked = true;
-            return new BasicAWSCredentials("access", "secret");
+            return credentials;
         });
 
         _ = await this.iamAuthPlugin.OpenConnection(this.hostSpec, this.props, true, this.methodFunc.Object, true);
 
-        // The token came from the cache, so the credentials handler must never run.
-        Assert.False(handlerInvoked);
+        // The handler's answer selects the cache entry, so it has to run before the lookup, and the
+        // lookup then still serves the cached token rather than generating a new one.
+        Assert.True(handlerInvoked);
+        Assert.Equal("cached-token", this.props[PropertyDefinition.Password.Name]);
         this.mockIamTokenUtility.Verify(
             utility => utility.GenerateAuthenticationTokenAsync(
                 It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<AWSCredentials?>()),
             Times.Never);
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task OpenConnection_WithOtherCredentials_DoesNotServeTokenCachedForTheFirst()
+    {
+        var first = new BasicAWSCredentials("access", "secret-of-the-first");
+        var second = new BasicAWSCredentials("access", "secret-of-the-second");
+
+        AwsCredentialsManager.SetCustomHandler((_, _) => first);
+        _ = await this.iamAuthPlugin.OpenConnection(this.hostSpec, this.props, true, this.methodFunc.Object, true);
+
+        string firstKey = GetCacheKey(User, Host, Port, Region, await AwsCredentialsManager.GetCredentialsIdentityAsync(first));
+        Assert.Equal("generated-token", IamAuthPlugin.IamTokenCache.Get<string>(firstKey));
+
+        AwsCredentialsManager.SetCustomHandler((_, _) => second);
+        this.mockIamTokenUtility.Setup(
+            utility => utility.GenerateAuthenticationTokenAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<AWSCredentials?>()))
+            .ReturnsAsync("token-of-the-second");
+
+        _ = await this.iamAuthPlugin.OpenConnection(this.hostSpec, this.props, true, this.methodFunc.Object, true);
+
+        string secondKey = GetCacheKey(User, Host, Port, Region, await AwsCredentialsManager.GetCredentialsIdentityAsync(second));
+        Assert.NotEqual(firstKey, secondKey);
+        Assert.Equal("token-of-the-second", this.props[PropertyDefinition.Password.Name]);
+        Assert.Equal("token-of-the-second", IamAuthPlugin.IamTokenCache.Get<string>(secondKey));
+
+        Assert.Equal("generated-token", IamAuthPlugin.IamTokenCache.Get<string>(firstKey));
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task OpenConnection_WithPasswordProviderDialect_RegistersOneProviderPerCredentials()
+    {
+        var mockDialect = new Mock<ITargetConnectionDialect>();
+        mockDialect.Setup(d => d.SupportsPasswordProvider).Returns(true);
+        this.mockPluginService.Setup(s => s.TargetConnectionDialect).Returns(mockDialect.Object);
+
+        var first = new BasicAWSCredentials("access", "secret-of-the-first");
+        var second = new BasicAWSCredentials("access", "secret-of-the-second");
+
+        AwsCredentialsManager.SetCustomHandler((_, _) => first);
+        _ = await this.iamAuthPlugin.OpenConnection(this.hostSpec, this.props, true, this.methodFunc.Object, true);
+        string firstKey = this.props[PasswordProviderRegistry.ProviderKeyPropertyName];
+
+        AwsCredentialsManager.SetCustomHandler((_, _) => second);
+        this.mockIamTokenUtility.Setup(
+            utility => utility.GenerateAuthenticationTokenAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<AWSCredentials?>()))
+            .ReturnsAsync("token-of-the-second");
+        _ = await this.iamAuthPlugin.OpenConnection(this.hostSpec, this.props, true, this.methodFunc.Object, true);
+        string secondKey = this.props[PasswordProviderRegistry.ProviderKeyPropertyName];
+
+        Assert.NotEqual(firstKey, secondKey);
+        Assert.True(PasswordProviderRegistry.TryGet(firstKey, out var firstRegistration));
+        Assert.True(PasswordProviderRegistry.TryGet(secondKey, out var secondRegistration));
+
+        AwsCredentialsManager.SetCustomHandler((_, _) => first);
+        Assert.Equal("generated-token", await firstRegistration!.Provider(CancellationToken.None));
+
+        AwsCredentialsManager.SetCustomHandler((_, _) => second);
+        Assert.Equal("token-of-the-second", await secondRegistration!.Provider(CancellationToken.None));
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task PasswordProvider_WithCredentialsChangedSinceRegistration_CachesUnderTheCurrentCredentials()
+    {
+        var mockDialect = new Mock<ITargetConnectionDialect>();
+        mockDialect.Setup(d => d.SupportsPasswordProvider).Returns(true);
+        this.mockPluginService.Setup(s => s.TargetConnectionDialect).Returns(mockDialect.Object);
+
+        var atRegistration = new BasicAWSCredentials("access", "secret-at-registration");
+        var afterwards = new BasicAWSCredentials("access", "secret-afterwards");
+
+        AwsCredentialsManager.SetCustomHandler((_, _) => atRegistration);
+        _ = await this.iamAuthPlugin.OpenConnection(this.hostSpec, this.props, true, this.methodFunc.Object, true);
+        Assert.True(PasswordProviderRegistry.TryGet(this.props[PasswordProviderRegistry.ProviderKeyPropertyName], out var registration));
+
+        IamAuthPlugin.ClearCache();
+        AwsCredentialsManager.SetCustomHandler((_, _) => afterwards);
+        this.mockIamTokenUtility.Setup(
+            utility => utility.GenerateAuthenticationTokenAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<AWSCredentials?>()))
+            .ReturnsAsync("token-generated-afterwards");
+
+        Assert.Equal("token-generated-afterwards", await registration!.Provider(CancellationToken.None));
+
+        string keyAtRegistration = GetCacheKey(
+            User, Host, Port, Region, await AwsCredentialsManager.GetCredentialsIdentityAsync(atRegistration));
+        string keyAfterwards = GetCacheKey(
+            User, Host, Port, Region, await AwsCredentialsManager.GetCredentialsIdentityAsync(afterwards));
+        Assert.NotEqual(keyAtRegistration, keyAfterwards);
+        Assert.Null(IamAuthPlugin.IamTokenCache.Get<string>(keyAtRegistration));
+        Assert.Equal("token-generated-afterwards", IamAuthPlugin.IamTokenCache.Get<string>(keyAfterwards));
     }
 
     [Fact]
@@ -286,7 +392,7 @@ public class IamAuthPluginTests : IDisposable
         });
 
         _ = await this.iamAuthPlugin.OpenConnection(this.hostSpec, this.props, true, this.methodFunc.Object, true);
-        Assert.True(PasswordProviderRegistry.TryGet(this.cacheKey, out var registration));
+        Assert.True(PasswordProviderRegistry.TryGet(this.props[PasswordProviderRegistry.ProviderKeyPropertyName], out var registration));
 
         // Prime a cache miss so the provider must generate a fresh token, which re-resolves credentials
         // through the manager rather than reusing a captured value.
@@ -303,9 +409,9 @@ public class IamAuthPluginTests : IDisposable
         GC.SuppressFinalize(this);
     }
 
-    private static string GetCacheKey(string user, string hostname, int port, string region)
+    private static string GetCacheKey(string user, string hostname, int port, string region, string credentialsIdentity)
     {
-        return $"{user}:{hostname}:{port}:{region}";
+        return $"{user}:{hostname}:{port}:{region}:{credentialsIdentity}";
     }
 
     private void MockDialectDefaultPort(int port)

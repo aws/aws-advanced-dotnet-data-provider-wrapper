@@ -81,8 +81,8 @@ public class FederatedAuthPluginTelemetryTests
             .ReturnsAsync(this.mockCredentialsProvider.Object);
 
         this.mockTokenUtility
-            .Setup(u => u.GetCacheKey(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<string>()))
-            .Returns<string, string, int, string>((user, host, port, region) => $"{user}:{host}:{port}:{region}");
+            .Setup(u => u.GetCacheKey(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<string>()))
+            .Returns<string, string, int, string, string>((user, host, port, region, identity) => $"{user}:{host}:{port}:{region}");
         this.mockTokenUtility
             .Setup(u => u.GenerateAuthenticationTokenAsync(Region, Host, Port, User, It.IsAny<AWSCredentials?>()))
             .ReturnsAsync("generated-token");

@@ -73,8 +73,8 @@ public class IamAuthPluginTelemetryTests
         this.mockPluginService.Setup(s => s.TelemetryFactory).Returns(this.mockFactory.Object);
 
         this.mockIamTokenUtility
-            .Setup(u => u.GetCacheKey(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<string>()))
-            .Returns<string, string, int, string>((user, host, port, region) => $"{region}:{host}:{port}:{user}");
+            .Setup(u => u.GetCacheKey(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<string>()))
+            .Returns<string, string, int, string, string>((user, host, port, region, identity) => $"{region}:{host}:{port}:{user}");
     }
 
     [Fact]

@@ -13,6 +13,7 @@
 // limitations under the License.
 
 using Amazon.Runtime;
+using AwsWrapperDataProvider.Driver.Auth;
 using AwsWrapperDataProvider.Driver.HostInfo;
 
 namespace AwsWrapperDataProvider.Authentication;
@@ -93,5 +94,25 @@ public static class AwsCredentialsManager
         // Invoke the handler outside the lock: handlers are expected to be cheap, but releasing the
         // lock first ensures a consumer-supplied handler can never serialize concurrent connects.
         return current?.Invoke(hostSpec, props);
+    }
+
+    /// <summary>
+    /// Returns a cache-key component that tells the given credentials apart from any other
+    /// credentials without carrying them. Callers put it in the key of every cache holding a value
+    /// those credentials produced, so a cached value is only ever served to a connection that would
+    /// produce it again from the same credentials.
+    /// </summary>
+    /// <param name="credentials">The resolved credentials, or <c>null</c> for the AWS SDK default credentials chain.</param>
+    /// <returns>The identity component.</returns>
+    public static async Task<string> GetCredentialsIdentityAsync(AWSCredentials? credentials)
+    {
+        if (credentials == null)
+        {
+            return "none";
+        }
+
+        ImmutableCredentials resolved = await credentials.GetCredentialsAsync();
+
+        return AuthCacheKey.Identity(resolved.AccessKey, resolved.SecretKey, resolved.Token);
     }
 }

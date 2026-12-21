@@ -18,7 +18,34 @@ namespace AwsWrapperDataProvider.Plugin.FederatedAuth.FederatedAuth;
 
 public interface ITokenUtility
 {
+    /// <summary>
+    /// Builds the cache key for a generated token from the endpoint alone.
+    /// </summary>
+    /// <param name="user">The database user the token is generated for.</param>
+    /// <param name="hostname">The endpoint host.</param>
+    /// <param name="port">The endpoint port.</param>
+    /// <param name="region">The region the token is signed for.</param>
+    /// <returns>The cache key.</returns>
+    [Obsolete("A token cached under this key can be served to a connection whose identity provider login resolves to different credentials, which the token was never generated for. Use the overload that takes an identity provider identity.")]
     public string GetCacheKey(string user, string hostname, int port, string region);
+
+    /// <summary>
+    /// Builds the cache key for a generated token from the endpoint and the identity of the identity
+    /// provider login behind the credentials that sign it, so an entry is only served to a connection
+    /// whose login resolves to those same credentials.
+    /// </summary>
+    /// <param name="user">The database user the token is generated for.</param>
+    /// <param name="hostname">The endpoint host.</param>
+    /// <param name="port">The endpoint port.</param>
+    /// <param name="region">The region the token is signed for.</param>
+    /// <param name="idpIdentity">The identity provider login identity, from <c>AuthCacheKey.Identity</c>.</param>
+    /// <returns>The cache key.</returns>
+    public string GetCacheKey(string user, string hostname, int port, string region, string idpIdentity)
+    {
+#pragma warning disable CS0618
+        return this.GetCacheKey(user, hostname, port, region) + ":" + idpIdentity;
+#pragma warning restore CS0618
+    }
 
     public Task<string> GenerateAuthenticationTokenAsync(string region, string hostname, int port, string user, AWSCredentials? credentials);
 }

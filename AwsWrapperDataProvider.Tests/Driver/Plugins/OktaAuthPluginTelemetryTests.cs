@@ -79,8 +79,8 @@ public class OktaAuthPluginTelemetryTests
             .ReturnsAsync(new SimpleCredentialsProvider(this.mockCredentials.Object));
 
         this.mockTokenUtility
-            .Setup(t => t.GetCacheKey(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<string>()))
-            .Returns<string, string, int, string>((user, host, port, region) => $"{region}:{host}:{port}:{user}");
+            .Setup(t => t.GetCacheKey(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<string>()))
+            .Returns<string, string, int, string, string>((user, host, port, region, identity) => $"{region}:{host}:{port}:{user}");
 
         this.mockTokenUtility
             .Setup(t => t.GenerateAuthenticationTokenAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<AWSCredentials>()))

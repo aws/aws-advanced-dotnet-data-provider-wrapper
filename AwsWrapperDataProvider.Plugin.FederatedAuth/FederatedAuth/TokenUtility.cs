@@ -12,18 +12,33 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+using System.Globalization;
 using Amazon;
 using Amazon.RDS.Util;
 using Amazon.Runtime;
+using AwsWrapperDataProvider.Driver.Auth;
 using AwsWrapperDataProvider.Properties;
 
 namespace AwsWrapperDataProvider.Plugin.FederatedAuth.FederatedAuth;
 
 public class TokenUtility : ITokenUtility
 {
+    // Distinguishes these keys from those of the other authentication plugins, which register their
+    // password providers in the same process-wide PasswordProviderRegistry. Which identity provider
+    // the key belongs to is carried by the identity component.
+    private const string CacheKeyScope = "federatedauth";
+
+    /// <inheritdoc/>
+    [Obsolete("A token cached under this key can be served to a connection whose identity provider login resolves to different credentials, which the token was never generated for. Use the overload that takes an identity provider identity.")]
     public string GetCacheKey(string user, string hostname, int port, string region)
     {
         return user + ":" + hostname + ":" + port + ":" + region;
+    }
+
+    /// <inheritdoc/>
+    public string GetCacheKey(string user, string hostname, int port, string region, string idpIdentity)
+    {
+        return AuthCacheKey.Build(CacheKeyScope, region, hostname, port.ToString(CultureInfo.InvariantCulture), user, idpIdentity);
     }
 
     public async Task<string> GenerateAuthenticationTokenAsync(string region, string hostname, int port, string user, AWSCredentials? credentials)

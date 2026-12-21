@@ -12,18 +12,32 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+using System.Globalization;
 using Amazon;
 using Amazon.RDS.Util;
 using Amazon.Runtime;
+using AwsWrapperDataProvider.Driver.Auth;
 using AwsWrapperDataProvider.Properties;
 
 namespace AwsWrapperDataProvider.Plugin.Iam.Iam;
 
 public class IamTokenUtility : IIamTokenUtility
 {
+    // Distinguishes these keys from those of the other authentication plugins, which register their
+    // password providers in the same process-wide PasswordProviderRegistry.
+    private const string CacheKeyScope = "iam";
+
+    /// <inheritdoc/>
+    [Obsolete("A token cached under this key can be served to a connection that signs with different credentials, which the token was never generated for. Use the overload that takes a credentials identity.")]
     public string GetCacheKey(string user, string hostname, int port, string region)
     {
         return user + ":" + hostname + ":" + port + ":" + region;
+    }
+
+    /// <inheritdoc/>
+    public string GetCacheKey(string user, string hostname, int port, string region, string credentialsIdentity)
+    {
+        return AuthCacheKey.Build(CacheKeyScope, region, hostname, port.ToString(CultureInfo.InvariantCulture), user, credentialsIdentity);
     }
 
     public async Task<string> GenerateAuthenticationTokenAsync(string region, string hostname, int port, string user, AWSCredentials? credentials)
