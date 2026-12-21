@@ -1,35 +1,90 @@
 name: Publish to NuGet
 
+# Publishes with nuget.org trusted publishing: NuGet/login exchanges this run's
+# GitHub OIDC token for a nuget.org API key that is valid for one hour.
+#
+# Run this workflow on main. It publishes the packages that an earlier
+# "Build, Sign and Draft Release" run built and signed on a release branch.
+# Environment nuget refuses every other branch and every tag.
+#
+# The nuget.org policy pins this file name and the environment name. Renaming
+# either breaks publishing until the policy is updated through a ticket to
+# AWS / SDKs and Tools / Nuget Access.
+
 on:
   workflow_dispatch:
     inputs:
       run_id:
-        description: "Run ID of draft release workflow"
+        description: "Run ID of the Build, Sign and Draft Release run whose packages to publish"
         required: true
+      dry_run:
+        description: "Mint a key but do not push"
+        type: boolean
+        default: true
 
-permissions:
-  id-token: write   # This is required for requesting the JWT
-  contents: read    # This is required for dawidd6/action-download-artifact
+permissions: {}
+
+concurrency:
+  group: nuget-publish
+  cancel-in-progress: false
 
 jobs:
+  # The only job that can request an OIDC token, and only inside environment nuget.
   publish-nuget:
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
+    environment: nuget
+    permissions:
+      actions: read     # Download the artifact of another run
+      id-token: write   # Request the OIDC token that NuGet/login exchanges
     steps:
+      # Publish only what build-and-sign.yml built, signed and packed on a release branch.
+      - name: Check the source run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]] || { echo "::error::run_id must be a number"; exit 1; }
+          IFS=$'\t' read -r path branch conclusion < <(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" \
+            --jq '[.path, .head_branch, .conclusion] | @tsv')
+          echo "Run $RUN_ID: $path on $branch, $conclusion"
+          [ "$path" = ".github/workflows/build-and-sign.yml" ] || { echo "::error::run $RUN_ID is not a Build, Sign and Draft Release run"; exit 1; }
+          [[ "$branch" == release/* ]] || { echo "::error::run $RUN_ID ran on $branch, not on a release branch"; exit 1; }
+          [ "$conclusion" = "success" ] || { echo "::error::run $RUN_ID did not succeed"; exit 1; }
+
       - name: Download NuGet package artifact
-        uses: dawidd6/action-download-artifact@v28
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: nuget-packages
-          run_id: ${{ github.event.inputs.run_id }}
-          path: .\packages
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+          path: packages
 
-      - name: Configure NuGet credential
-        uses: aws-actions/configure-aws-credentials@v6.3.2
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
-          role-to-assume: ${{ secrets.NUGET_ACCESS_ROLE_ARN }}
-          aws-region: ${{ secrets.AWS_NUGET_KEY_REGION }}
+          dotnet-version: 10.0.x
+
+      # Before NuGet/login: a minted key cannot be revoked, so fail on a missing input first.
+      - name: Check the environment secret
+        env:
+          NUGET_USER: ${{ secrets.NUGET_USER }}
+        run: test -n "$NUGET_USER" || { echo "::error::environment secret NUGET_USER is not set"; exit 1; }
+
+      - uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+        id: login
+        with:
+          user: ${{ secrets.NUGET_USER }}
 
       - name: Publish to NuGet
-        shell: pwsh
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+          DRY_RUN: ${{ inputs.dry_run }}
         run: |
-          $nugetKey = aws secretsmanager get-secret-value --secret-id ${{ secrets.NUGET_SECRETS_ID }} --region ${{ secrets.AWS_NUGET_KEY_REGION }} --output text --query SecretString | ConvertFrom-Json
-          dotnet nuget push .\packages\*.nupkg --source https://api.nuget.org/v3/index.json --api-key $nugetKey.Key
+          echo "::add-mask::$NUGET_API_KEY"
+          test -n "$NUGET_API_KEY" || { echo "::error::no key minted"; exit 1; }
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "Dry run: key minted, nothing pushed."
+            ls packages
+            exit 0
+          fi
+          dotnet nuget push "packages/*.nupkg" --api-key "$NUGET_API_KEY" \
+            --source https://api.nuget.org/v3/index.json --skip-duplicate

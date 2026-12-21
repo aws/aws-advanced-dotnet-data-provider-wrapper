@@ -1,0 +1,5 @@
+# A change to the NuGet release workflow needs a code-owner review: the
+# nuget.org trusted publishing policy trusts whatever that file runs on main.
+# This file is owned too, so the rule cannot be removed without the same review.
+/.github/workflows/nuget-release.yml @aws/atlas-dev-support
+/.github/CODEOWNERS @aws/atlas-dev-support
