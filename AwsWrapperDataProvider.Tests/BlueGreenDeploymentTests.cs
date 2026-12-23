@@ -347,6 +347,12 @@ public class BlueGreenDeploymentTests : IntegrationTestBase
                         currentResults.BlueWrapperPostSwitchoverExecuteTimes.Enqueue(
                             new TimeHolder(startTime, currentStopwatch.ElapsedMilliseconds, bgPlugin!.GetHoldTimeMs()));
                     }
+                    catch (Exception) when (stopToken.IsCancellationRequested)
+                    {
+                        // Teardown interrupts this thread 5 s after stop, which can abort a reconnect or
+                        // query that is still running. Measurement ends at stop, so this is not a failed execution.
+                        break;
+                    }
                     catch (Exception ex) when (ex is DbException or InvalidOperationException or SocketException)
                     {
                         long holdTime = bgPlugin?.GetHoldTimeMs() ?? 0;
@@ -418,6 +424,12 @@ public class BlueGreenDeploymentTests : IntegrationTestBase
 
                         currentResults.BlueWrapperConnectTimes.Enqueue(
                             new TimeHolder(startTime, currentStopwatch.ElapsedMilliseconds, bgPlugin!.GetHoldTimeMs()));
+                    }
+                    catch (Exception) when (stopToken.IsCancellationRequested)
+                    {
+                        // Teardown interrupts this thread 5 s after stop, which can abort a connect that is
+                        // still running. Measurement ends at stop, so this is not a failed connection.
+                        break;
                     }
                     catch (TimeoutException ex)
                     {
