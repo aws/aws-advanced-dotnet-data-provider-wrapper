@@ -125,11 +125,11 @@ using (var connection = new AwsWrapperConnection(connectionString))
 
 The AWS Wrapper .NET Data Provider Wrapper uses Microsoft.Extensions.Logging for comprehensive logging across all components. 
 
-Logging output to a file `aws-dotnet-data-provider-wrapper-log.log` can be enabled and configured as shown below:
+Logging output to a file can be enabled and configured as shown below. Each process writes one file, named `aws-dotnet-data-provider-wrapper-log-<yyyyMMdd-HHmmss>-<process id>.log` after the local time it started logging.
 
 | Environment Variable | Description                                             | Default Value |
 |----------------------|---------------------------------------------------------|---------------|
-| `ENABLED_FILE_LOG`   | Set to `true` to enable file logging otherwise `false`. | `disabled`    |
+| `ENABLED_FILE_LOG`   | Set to `true` to enable file logging otherwise `false`. | `false`       |
 | `LOG_LEVEL`          | Minimum log level for a message to be logged.           | `"trace"`     |
 | `LOG_DIRECTORY_PATH` | Directory path for log files.                           | `"./"`        |
 

@@ -1228,7 +1228,7 @@ in §5.15.
    By default it writes to the console and the debug output at the level
    in `LOG_LEVEL` (default `Trace`), and to a file in
    `LOG_DIRECTORY_PATH` (default `./`) when `ENABLED_FILE_LOG=true`. The
-   file name is `aws-dotnet-data-provider-wrapper-log-<timestamp>.log`.
+   file name is `aws-dotnet-data-provider-wrapper-log-<timestamp>-<process id>.log`.
    To send wrapper logs to the application's logging, call
    `LoggerUtils.SetLoggerFactory(...)` (namespace
    `AwsWrapperDataProvider.Driver.Utils`) with the application's
@@ -6963,13 +6963,15 @@ Facts about the built-in logging. I checked each one by running the
   `Environment.SetEnvironmentVariable("LOG_LEVEL", "Warning")` as the
   first line of `Main` worked; after the first wrapper use, a change has
   no effect.
-- **The file name has a timestamp.** With `ENABLED_FILE_LOG=true`, the
-  file was `aws-dotnet-data-provider-wrapper-log-20261015-112805.log`
-  (`yyyyMMdd-HHmmss`, local time). Each line looks like
-  `2026-10-15 11:28:05.578 [Debug] <category>: <message>` (UTC). The
-  docs give the name without the timestamp and the default as
-  `disabled`; the source is what runs. The console output continues
-  while the file is written.
+- **The file name has a timestamp and the process id.** With
+  `ENABLED_FILE_LOG=true`, each process writes one file, for example
+  `aws-dotnet-data-provider-wrapper-log-20261015-112805-4242.log`
+  (`yyyyMMdd-HHmmss` in local time, then the process id). Each line
+  looks like `2026-10-15 11:28:05.578 [Debug] <category>: <message>`
+  (UTC). Active logging scopes follow the message, for example
+  `... [Trace] <category>: <message> => Monitoring node: <host>` on
+  monitor lines. The console output continues while the file is
+  written.
 - **`SetCustomLoggerProvider` needs `ENABLED_FILE_LOG=true`.** The docs
   show `LoggerUtils.SetCustomLoggerProvider(new SerilogLoggerProvider(...))`.
   In the source, the custom provider replaces the file provider, and the
