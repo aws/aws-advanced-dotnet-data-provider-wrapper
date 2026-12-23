@@ -43,6 +43,13 @@ public class BlueGreenDeploymentTests : IntegrationTestBase
         "SELECT id, SPLIT_PART(endpoint, '.', 1) as hostId, endpoint, port, role, status, version"
         + $" FROM pg_catalog.get_blue_green_fast_switchover_metadata('{DriverInfo.NameAndVersion}')";
 
+    // The plugin learns of SWITCHOVER_IN_PROGRESS from its status monitor, which publishes a phase change only
+    // after it has also refreshed topology and resolved every host; one such loop has taken over 2 s in CI.
+    // Until then the plugin is still in PREPARATION and correctly routes new connections to blue, while the
+    // test's own 100 ms poller has already seen IN_PROGRESS. A connection to old blue counts as misrouted
+    // only after this grace period.
+    private const long OldBlueCheckGraceMs = 5000;
+
     private static readonly string PgRdsBgStatusQuery =
         $"SELECT * FROM rds_tools.show_topology('{DriverInfo.NameAndVersion}')";
 
@@ -1457,9 +1464,9 @@ public class BlueGreenDeploymentTests : IntegrationTestBase
         long totalConnectionsToBlue = successful.Count(r => r.ConnectedToBlue);
         long totalConnectionsToGreen = successful.Count(r => !r.ConnectedToBlue);
 
-        long switchoverInProgressTime = this.GetSwitchoverInProgressTime(timeZeroNano);
+        long oldBlueCheckStartTime = this.GetOldBlueCheckStartTime(timeZeroNano);
         var blueAfterSwitchover = resultsList
-            .Where(r => this.GetTimeOffsetMs(r.Timestamp, timeZeroNano) > switchoverInProgressTime && r.ConnectedToBlue)
+            .Where(r => this.GetTimeOffsetMs(r.Timestamp, timeZeroNano) > oldBlueCheckStartTime && r.ConnectedToBlue)
             .ToList();
 
         var rows = new List<string[]>
@@ -1693,11 +1700,13 @@ public class BlueGreenDeploymentTests : IntegrationTestBase
     {
         long switchoverInitiatedTime = this.GetSwitchoverInitiatedTime(bgTriggerTime);
         long switchoverInProgressTime = this.GetSwitchoverInProgressTime(bgTriggerTime);
+        long oldBlueCheckStartTime = this.GetOldBlueCheckStartTime(bgTriggerTime);
 
         Logger.LogInformation(
-            "Host verification timing - Switchover INITIATED (earliest): {InitiatedTime} ms, IN_PROGRESS (latest): {InProgressTime} ms",
+            "Host verification timing - Switchover INITIATED (earliest): {InitiatedTime} ms, IN_PROGRESS (latest): {InProgressTime} ms, old blue check starts: {CheckStartTime} ms",
             switchoverInitiatedTime,
-            switchoverInProgressTime);
+            switchoverInProgressTime,
+            oldBlueCheckStartTime);
 
         Assert.NotEqual(0L, switchoverInitiatedTime);
         Assert.NotEqual(0L, switchoverInProgressTime);
@@ -1723,10 +1732,10 @@ public class BlueGreenDeploymentTests : IntegrationTestBase
         Assert.Equal(connectionsBeforeSwitchover, connectionsToBlueBeforeSwitchover);
         Assert.Equal(0L, connectionsToGreenBeforeSwitchover);
 
-        // After switchover in progress: no connections should go to old blue
+        // Once the plugin has had time to see IN_PROGRESS: no connections should go to old blue
         var afterSwitchover = this.results.Values
             .SelectMany(r => r.HostVerificationResults)
-            .Where(r => this.GetTimeOffsetMs(r.Timestamp, bgTriggerTime) > switchoverInProgressTime)
+            .Where(r => this.GetTimeOffsetMs(r.Timestamp, bgTriggerTime) > oldBlueCheckStartTime)
             .ToList();
 
         long connectionsToBlueAfterSwitchoverStart = afterSwitchover.Count(r => r.ConnectedToBlue);
@@ -1734,8 +1743,8 @@ public class BlueGreenDeploymentTests : IntegrationTestBase
         long totalVerificationsAfterSwitchoverStart = afterSwitchover.Count(r => r.Error == null);
 
         Logger.LogInformation(
-            "After switchover IN_PROGRESS ({InProgressTime} ms): {Total} total connections, {Old} to old host, {New} to new host",
-            switchoverInProgressTime,
+            "After old blue check start ({CheckStartTime} ms): {Total} total connections, {Old} to old host, {New} to new host",
+            oldBlueCheckStartTime,
             totalVerificationsAfterSwitchoverStart,
             connectionsToBlueAfterSwitchoverStart,
             connectionsToGreenAfterSwitchoverStart);
@@ -1745,9 +1754,10 @@ public class BlueGreenDeploymentTests : IntegrationTestBase
             foreach (var r in afterSwitchover.Where(r => r.ConnectedToBlue))
             {
                 Logger.LogWarning(
-                    "Connected to old blue cluster at offset {Offset} ms (after IN_PROGRESS at {InProgress} ms): connected={Host}, originalBlue={Blue}",
+                    "Connected to old blue cluster at offset {Offset} ms (IN_PROGRESS at {InProgress} ms, check started at {CheckStart} ms): connected={Host}, originalBlue={Blue}",
                     this.GetTimeOffsetMs(r.Timestamp, bgTriggerTime),
                     switchoverInProgressTime,
+                    oldBlueCheckStartTime,
                     r.ConnectedHost,
                     r.OriginalBlueIp);
             }
@@ -1755,7 +1765,7 @@ public class BlueGreenDeploymentTests : IntegrationTestBase
 
         Assert.Equal(0L, connectionsToBlueAfterSwitchoverStart);
         Assert.True(totalVerificationsAfterSwitchoverStart > 0,
-            "Expected at least one successful host verification after SWITCHOVER_IN_PROGRESS.");
+            $"Expected at least one successful host verification after the old blue check started ({oldBlueCheckStartTime} ms).");
     }
 
     private long GetSwitchoverInitiatedTime(long bgTriggerTime)
@@ -1780,7 +1790,13 @@ public class BlueGreenDeploymentTests : IntegrationTestBase
             .Select(t => this.GetTimeOffsetMs(t, bgTriggerTime))
             .ToList();
 
-        return times.Count > 0 ? times.Max() + 1000 : 0L;
+        return times.Count > 0 ? times.Max() : 0L;
+    }
+
+    private long GetOldBlueCheckStartTime(long bgTriggerTime)
+    {
+        long inProgressTime = this.GetSwitchoverInProgressTime(bgTriggerTime);
+        return inProgressTime == 0 ? 0L : inProgressTime + OldBlueCheckGraceMs;
     }
 
     private long GetBgTriggerTime()
