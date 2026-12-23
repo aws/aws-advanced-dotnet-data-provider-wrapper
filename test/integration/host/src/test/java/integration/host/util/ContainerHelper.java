@@ -121,6 +121,11 @@ public class ContainerHelper {
           + " && rm /tmp/dotnet-install.sh"
           + " && dotnet --list-runtimes";
 
+  // Test reports and wrapper logs go here, one subdirectory per framework. The test container
+  // bind-mounts it from test/integration/container/reports on the host, and that is the directory
+  // the workflows upload as the report artifact.
+  private static final String CONTAINER_REPORTS_DIR = "/app/test/integration/container/reports";
+
   private static final String XRAY_TELEMETRY_IMAGE_NAME = "amazon/aws-xray-daemon";
   private static final String OTLP_TELEMETRY_IMAGE_NAME = "amazon/aws-otel-collector";
 
@@ -188,6 +193,16 @@ public class ContainerHelper {
         continue;
       }
 
+      String resultsDirectory = CONTAINER_REPORTS_DIR + "/" + framework;
+
+      // The wrapper writes its log to a file only when ENABLED_FILE_LOG is set. Without it the log
+      // reaches only the console feed, and nothing ends up in the uploaded artifact. Perf runs are
+      // left alone because every log line would mean a synchronous file write during the
+      // measurements.
+      List<String> environment = task.contains("perf")
+          ? Collections.emptyList()
+          : Arrays.asList("ENABLED_FILE_LOG=true", "LOG_DIRECTORY_PATH=" + resultsDirectory + "/logs");
+
       for (String project : projects) {
         List<String> command = new ArrayList<>(Arrays.asList("dotnet", "test"));
         // An empty project means "whatever `dotnet test` resolves here", i.e. the solution.
@@ -201,10 +216,15 @@ public class ContainerHelper {
           command.add("--no-build");
         }
         command.addAll(Arrays.asList("--output", "Detailed", "--ignore-exit-code", "8"));
+        // The default report names carry a timestamp, so the test projects that run together here
+        // write separate files.
+        command.addAll(Arrays.asList(
+            "--results-directory", resultsDirectory, "--report-xunit-trx", "--report-xunit-html"));
 
         String label = framework + (project.isEmpty() ? "" : " (" + project + ")");
         System.out.println("==== Running integration tests for " + label + " ====");
-        Long frameworkExitCode = execInContainer(container, consumer, command.toArray(new String[0]));
+        Long frameworkExitCode =
+            execInContainer(container.getContainerInfo(), consumer, null, environment, command.toArray(new String[0]));
 
         // Keep the first failure per framework, but carry on so one framework failing still reports
         // the other's result instead of hiding it.
@@ -410,6 +430,20 @@ public class ContainerHelper {
       String workingDir,
       String... command)
       throws UnsupportedOperationException, IOException, InterruptedException {
+    return execInContainer(containerInfo, consumer, workingDir, Collections.emptyList(), command);
+  }
+
+  /**
+   * Runs a command in the container. {@code environment} holds extra "NAME=value" variables for
+   * this command only, on top of the container's own environment.
+   */
+  protected Long execInContainer(
+      InspectContainerResponse containerInfo,
+      Consumer<OutputFrame> consumer,
+      String workingDir,
+      List<String> environment,
+      String... command)
+      throws UnsupportedOperationException, IOException, InterruptedException {
     if (!TestEnvironment.dockerExecutionDriverSupportsExec()) {
       // at time of writing, this is the expected result in CircleCI.
       throw new UnsupportedOperationException(
@@ -431,6 +465,10 @@ public class ContainerHelper {
 
     if (!StringUtils.isNullOrEmpty(workingDir)) {
       cmd.withWorkingDir(workingDir);
+    }
+
+    if (!environment.isEmpty()) {
+      cmd.withEnv(environment);
     }
 
     final ExecCreateCmdResponse execCreateCmdResponse = cmd.exec();
