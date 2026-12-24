@@ -49,7 +49,6 @@ import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
-import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
@@ -90,17 +89,9 @@ public class AuroraTestUtility {
   private static final int DEFAULT_IOPS = 64000;
   private static final int DEFAULT_ALLOCATED_STORAGE = 400;
   private static final int MULTI_AZ_SIZE = 3;
-  private static final Random rand = new Random();
-
-  // Instance variables for Limitless cluster creation
-  private String dbIdentifier;
   private String dbEngine;
   private String dbUsername;
   private String dbPassword;
-  private String limitlessDbShardGroupIdentifier;
-  private static final String limitlessDbEngineVersion = "16.4-limitless";
-  private static final double minAcu = 2.0;
-  private static final double maxAcu = 128.0;
   private final String monitoringRoleArn = System.getenv("AWS_RDS_MONITORING_ROLE_ARN");
 
   private final RdsClient rdsClient;
@@ -511,95 +502,12 @@ public class AuroraTestUtility {
     }
   }
 
-  /**
-   * Creates an RDS instance under the current cluster and waits until it is up.
-   *
-   * @param instanceClass the desired instance class of the new instance
-   * @param instanceId the desired instance ID of the new instance
-   * @return the instance info for the new instance
-   * @throws InterruptedException if the new instance is not available within 5 minutes
-   */
-  public TestInstanceInfo createInstance(String instanceClass, String instanceId) throws InterruptedException {
-    final TestEnvironmentInfo info = TestEnvironment.getCurrent().getInfo();
-
-    rdsClient.createDBInstance(
-        CreateDbInstanceRequest.builder()
-            .dbClusterIdentifier(info.getRdsDbName())
-            .dbInstanceIdentifier(instanceId)
-            .dbInstanceClass(instanceClass)
-            .engine(info.getDatabaseEngine())
-            .engineVersion(info.getDatabaseEngineVersion())
-            .publiclyAccessible(true)
-            .tags(this.getTag())
-            .build());
-
-    // Wait for the instance to become available
-    final RdsWaiter waiter = rdsClient.waiter();
-    WaiterResponse<DescribeDbInstancesResponse> waiterResponse =
-        waiter.waitUntilDBInstanceAvailable(
-            (requestBuilder) ->
-                requestBuilder.filters(
-                    Filter.builder().name("db-instance-id").values(instanceId).build()),
-            (configurationBuilder) -> configurationBuilder.waitTimeout(Duration.ofMinutes(15)));
-
-    if (waiterResponse.matched().exception().isPresent()) {
-      throw new InterruptedException(
-          "Instance creation timeout for " + instanceId
-              + ". The instance was not available within 5 minutes");
-    }
-
-    final DescribeDbInstancesResponse dbInstancesResult =
-        rdsClient.describeDBInstances(
-            (builder) ->
-                builder.filters(
-                    Filter.builder().name("db-instance-id").values(instanceId).build()));
-
-    if (dbInstancesResult.dbInstances().size() != 1) {
-      throw new RuntimeException(
-          "The describeDBInstances request for newly created instance " + instanceId
-              + " returned an unexpected number of instances: "
-              + dbInstancesResult.dbInstances().size());
-    }
-
-    DBInstance instance = dbInstancesResult.dbInstances().get(0);
-    return new TestInstanceInfo(
-        instance.dbInstanceIdentifier(),
-        instance.endpoint().address(),
-        instance.endpoint().port());
-  }
-
   public List<DBInstance> getDBInstances(String clusterId) {
     final DescribeDbInstancesResponse dbInstancesResult =
         rdsClient.describeDBInstances(
             (builder) ->
                 builder.filters(Filter.builder().name("db-cluster-id").values(clusterId).build()));
     return dbInstancesResult.dbInstances();
-  }
-
-  /**
-   * Deletes an RDS instance.
-   *
-   * @param instanceToDelete the info for the instance to delete
-   * @throws InterruptedException if the instance has not been deleted within 5 minutes
-   */
-  public void deleteInstance(TestInstanceInfo instanceToDelete) throws InterruptedException {
-    rdsClient.deleteDBInstance(
-        DeleteDbInstanceRequest.builder()
-            .dbInstanceIdentifier(instanceToDelete.getInstanceId())
-            .skipFinalSnapshot(true)
-            .build());
-    final RdsWaiter waiter = rdsClient.waiter();
-    WaiterResponse<DescribeDbInstancesResponse> waiterResponse = waiter.waitUntilDBInstanceDeleted(
-        (requestBuilder) -> requestBuilder.filters(
-            Filter.builder().name("db-instance-id").values(instanceToDelete.getInstanceId())
-                .build()),
-        (configurationBuilder) -> configurationBuilder.waitTimeout(Duration.ofMinutes(15)));
-
-    if (waiterResponse.matched().exception().isPresent()) {
-      throw new InterruptedException(
-          "Instance deletion timeout for " + instanceToDelete.getInstanceId()
-              + ". The instance was not deleted within 5 minutes");
-    }
   }
 
   public void createCustomClusterParameterGroup(
@@ -1299,110 +1207,6 @@ public class AuroraTestUtility {
     LOGGER.finest("Instance " + instanceId + " status (after wait): " + status);
   }
 
-  // The first instance in topology should be a writer!
-  public List<String> getAuroraInstanceIds(
-      DatabaseEngine databaseEngine,
-      DatabaseEngineDeployment deployment,
-      String connectionUrl,
-      String userName,
-      String password)
-      throws SQLException {
-
-    String retrieveTopologySql;
-    switch (deployment) {
-      case AURORA:
-        switch (databaseEngine) {
-          case MYSQL:
-            retrieveTopologySql =
-                "SELECT SERVER_ID, SESSION_ID FROM information_schema.replica_host_status "
-                    + "ORDER BY IF(SESSION_ID = 'MASTER_SESSION_ID', 0, 1)";
-            break;
-          case PG:
-            retrieveTopologySql =
-                "SELECT SERVER_ID, SESSION_ID FROM aurora_replica_status() "
-                    + "ORDER BY CASE WHEN SESSION_ID = 'MASTER_SESSION_ID' THEN 0 ELSE 1 END";
-            break;
-          default:
-            throw new UnsupportedOperationException(databaseEngine.toString());
-        }
-        break;
-      case RDS_MULTI_AZ_CLUSTER:
-        switch (databaseEngine) {
-          case MYSQL:
-
-            final String replicaWriterId = getMultiAzMysqlReplicaWriterInstanceId(connectionUrl, userName, password);
-            retrieveTopologySql =
-                "SELECT SUBSTRING_INDEX(endpoint, '.', 1) as SERVER_ID FROM mysql.rds_topology"
-                + " ORDER BY CASE WHEN id = "
-                + (replicaWriterId == null ? "@@server_id" : String.format("'%s'", replicaWriterId))
-                + " THEN 0 ELSE 1 END, SUBSTRING_INDEX(endpoint, '.', 1)";
-            break;
-          case PG:
-            retrieveTopologySql =
-                "SELECT SUBSTRING(endpoint FROM 0 FOR POSITION('.' IN endpoint)) as SERVER_ID"
-                + " FROM rds_tools.show_topology()"
-                + " ORDER BY CASE WHEN id ="
-                + " (SELECT MAX(multi_az_db_cluster_source_dbi_resource_id) FROM"
-                + " rds_tools.multi_az_db_cluster_source_dbi_resource_id())"
-                  + " THEN 0 ELSE 1 END, endpoint";
-
-            break;
-          default:
-            throw new UnsupportedOperationException(databaseEngine.toString());
-        }
-        break;
-      case RDS_MULTI_AZ_INSTANCE:
-        switch (databaseEngine) {
-          case MYSQL:
-
-            retrieveTopologySql =
-                "SELECT SUBSTRING_INDEX(endpoint, '.', 1) as SERVER_ID FROM mysql.rds_topology";
-            break;
-          case PG:
-            retrieveTopologySql =
-                "SELECT SUBSTRING(endpoint FROM 0 FOR POSITION('.' IN endpoint)) as SERVER_ID"
-                    + " FROM rds_tools.show_topology()";
-
-            break;
-          default:
-            throw new UnsupportedOperationException(databaseEngine.toString());
-        }
-        break;
-      default:
-        throw new UnsupportedOperationException(deployment.toString());
-    }
-
-    ArrayList<String> auroraInstances = new ArrayList<>();
-
-    try (final Connection conn = DriverManager.getConnection(connectionUrl, userName, password);
-        final Statement stmt = conn.createStatement();
-        final ResultSet resultSet = stmt.executeQuery(retrieveTopologySql)) {
-      while (resultSet.next()) {
-        // Get Instance endpoints
-        final String hostEndpoint = resultSet.getString("SERVER_ID");
-        auroraInstances.add(hostEndpoint);
-      }
-    }
-    return auroraInstances;
-  }
-
-  private String getMultiAzMysqlReplicaWriterInstanceId(
-      String connectionUrl,
-      String userName,
-      String password)
-      throws SQLException {
-
-    try (final Connection conn = DriverManager.getConnection(connectionUrl, userName, password);
-        final Statement stmt = conn.createStatement();
-        final ResultSet resultSet = stmt.executeQuery("SHOW REPLICA STATUS")) {
-      if (resultSet.next()) {
-        return resultSet.getString("Source_Server_id"); // like '1034958454'
-      }
-      return null;
-    }
-
-  }
-
   public Boolean isDBInstanceWriter(String instanceId) {
     return isDBInstanceWriter(
         TestEnvironment.getCurrent().getInfo().getRdsDbName(), instanceId);
@@ -1456,80 +1260,6 @@ public class AuroraTestUtility {
         });
   }
 
-  public void failoverClusterToTarget(String clusterId, @Nullable String targetInstanceId) throws InterruptedException {
-    waitUntilClusterHasRightState(clusterId);
-
-    int remainingAttempts = 10;
-    while (--remainingAttempts > 0) {
-      try {
-        FailoverDbClusterResponse response = rdsClient.failoverDBCluster(
-            (builder) -> {
-              builder.dbClusterIdentifier(clusterId);
-              if (!StringUtils.isNullOrEmpty(targetInstanceId)) {
-                builder.targetDBInstanceIdentifier(targetInstanceId);
-              }
-            });
-        if (!response.sdkHttpResponse().isSuccessful()) {
-          LOGGER.finest(String.format("failoverDBCluster response: %d, %s",
-              response.sdkHttpResponse().statusCode(),
-              response.sdkHttpResponse().statusText()));
-        } else {
-          LOGGER.finest("failoverDBCluster request is sent");
-          return;
-        }
-      } catch (final Exception e) {
-        LOGGER.finest(String.format("failoverDBCluster request to %s failed: %s", targetInstanceId, e.getMessage()));
-        TimeUnit.MILLISECONDS.sleep(1000);
-      }
-    }
-    throw new RuntimeException("Failed to request a cluster failover.");
-  }
-
-  public void rebootCluster(String clusterName) throws InterruptedException {
-    int remainingAttempts = 5;
-    while (--remainingAttempts > 0) {
-      try {
-        RebootDbClusterResponse response = rdsClient.rebootDBCluster(
-            builder -> builder.dbClusterIdentifier(clusterName).build());
-        if (!response.sdkHttpResponse().isSuccessful()) {
-          LOGGER.finest(String.format("rebootDBCluster response: %d, %s",
-              response.sdkHttpResponse().statusCode(),
-              response.sdkHttpResponse().statusText()));
-        } else {
-          LOGGER.finest("rebootDBCluster request is sent");
-          return;
-        }
-      } catch (final Exception e) {
-        LOGGER.finest(String.format("rebootDBCluster '%s' cluster request failed: %s", clusterName, e.getMessage()));
-        TimeUnit.MILLISECONDS.sleep(1000);
-      }
-    }
-    throw new RuntimeException("Failed to request a cluster reboot.");
-  }
-
-  public void rebootInstance(String instanceId) throws InterruptedException {
-    int remainingAttempts = 5;
-    while (--remainingAttempts > 0) {
-      try {
-        RebootDbInstanceResponse response = rdsClient.rebootDBInstance(
-            builder -> builder.dbInstanceIdentifier(instanceId).build());
-        if (!response.sdkHttpResponse().isSuccessful()) {
-          LOGGER.finest(String.format("rebootDBInstance for %s response: %d, %s",
-              instanceId,
-              response.sdkHttpResponse().statusCode(),
-              response.sdkHttpResponse().statusText()));
-        } else {
-          LOGGER.finest("rebootDBInstance for " + instanceId + " request is sent");
-          return;
-        }
-      } catch (final Exception e) {
-        LOGGER.finest(String.format("rebootDBInstance '%s' instance request failed: %s", instanceId, e.getMessage()));
-        TimeUnit.MILLISECONDS.sleep(1000);
-      }
-    }
-    throw new RuntimeException("Failed to request an instance " + instanceId + " reboot.");
-  }
-
   public String hostToIP(String hostname) {
     return hostToIP(hostname, true);
   }
@@ -1558,19 +1288,6 @@ public class AuroraTestUtility {
     }
 
     return null;
-  }
-
-  public String getRandomDBClusterReaderInstanceId(String clusterId) {
-    final List<DBClusterMember> matchedMemberList =
-        getDBClusterMemberList(clusterId).stream()
-            .filter(x -> !x.isClusterWriter())
-            .collect(Collectors.toList());
-
-    if (matchedMemberList.isEmpty()) {
-      fail("Failed to failover cluster - a reader instance could not be found.");
-    }
-
-    return matchedMemberList.get(rand.nextInt(matchedMemberList.size())).dbInstanceIdentifier();
   }
 
   public String getDBClusterWriterInstanceId() {
@@ -1643,25 +1360,6 @@ public class AuroraTestUtility {
       }
     }
     return null;
-  }
-
-  public void createUser(Connection conn, String username, String password) throws SQLException {
-    DatabaseEngine engine = TestEnvironment.getCurrent().getInfo().getRequest().getDatabaseEngine();
-    String dropUserSql = getCreateUserSql(engine, username, password);
-    try (Statement stmt = conn.createStatement()) {
-      stmt.execute(dropUserSql);
-    }
-  }
-
-  protected String getCreateUserSql(DatabaseEngine engine, String username, String password) {
-    switch (engine) {
-      case MYSQL:
-        return "CREATE USER " + username + " identified by '" + password + "'";
-      case PG:
-        return "CREATE USER " + username + " with password '" + password + "'";
-      default:
-        throw new UnsupportedOperationException(engine.toString());
-    }
   }
 
   public void addAuroraAwsIamUser(

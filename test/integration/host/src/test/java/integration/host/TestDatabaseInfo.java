@@ -106,26 +106,4 @@ public class TestDatabaseInfo {
   public int getInstanceEndpointPort() {
     return this.instanceEndpointPort;
   }
-
-  public TestInstanceInfo getInstance(String instanceName) {
-    for (TestInstanceInfo instance : this.instances) {
-      if (instanceName != null && instanceName.equals(instance.getInstanceId())) {
-        return instance;
-      }
-    }
-    throw new RuntimeException("Instance " + instanceName + " not found.");
-  }
-
-  public void moveInstanceFirst(String instanceName) {
-    for (int i = 0; i < this.instances.size(); i++) {
-      TestInstanceInfo currentInstance = this.instances.get(i);
-      if (instanceName != null && instanceName.equals(currentInstance.getInstanceId())) {
-        // move this instance to position 0
-        this.instances.remove(i);
-        this.instances.add(0, currentInstance);
-        return;
-      }
-    }
-    throw new RuntimeException("Instance " + instanceName + " not found.");
-  }
 }

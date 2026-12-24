@@ -32,11 +32,9 @@ import io.opentelemetry.sdk.metrics.export.MetricReader;
 import io.opentelemetry.sdk.metrics.export.PeriodicMetricReader;
 import io.opentelemetry.sdk.resources.Resource;
 import java.io.IOException;
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.logging.Logger;
 
@@ -213,50 +211,7 @@ public class TestEnvironment {
     return this.info;
   }
 
-  public void setCurrentDriver(TestDriver testDriver) {
-    this.currentDriver = testDriver;
-  }
-
   public TestDriver getCurrentDriver() {
     return this.currentDriver;
-  }
-
-  public List<TestDriver> getAllowedTestDrivers() {
-    ArrayList<TestDriver> allowedTestDrivers = new ArrayList<>();
-    for (TestDriver testDriver : TestDriver.values()) {
-      if (isTestDriverAllowed(testDriver)) {
-        allowedTestDrivers.add(testDriver);
-      }
-    }
-    return allowedTestDrivers;
-  }
-
-  public boolean isTestDriverAllowed(TestDriver testDriver) {
-
-    boolean disabledByFeature;
-    boolean driverCompatibleToDatabaseEngine;
-
-    final Set<TestEnvironmentFeatures> features = this.info.getRequest().getFeatures();
-    final DatabaseEngine databaseEngine = this.info.getRequest().getDatabaseEngine();
-
-    switch (testDriver) {
-      case MYSQL:
-        driverCompatibleToDatabaseEngine =
-            databaseEngine == DatabaseEngine.MYSQL;
-        disabledByFeature = features.contains(TestEnvironmentFeatures.SKIP_MYSQL_DRIVER_TESTS);
-        break;
-      case PG:
-        driverCompatibleToDatabaseEngine = databaseEngine == DatabaseEngine.PG;
-        disabledByFeature = features.contains(TestEnvironmentFeatures.SKIP_PG_DRIVER_TESTS);
-        break;
-      default:
-        throw new UnsupportedOperationException(testDriver.toString());
-    }
-
-    if (disabledByFeature || !driverCompatibleToDatabaseEngine) {
-      // this driver is disabled
-      return false;
-    }
-    return true;
   }
 }
