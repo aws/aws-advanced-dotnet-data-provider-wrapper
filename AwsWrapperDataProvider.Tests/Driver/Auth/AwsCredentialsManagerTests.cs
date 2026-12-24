@@ -18,6 +18,7 @@ using AwsWrapperDataProvider.Driver.HostInfo;
 
 namespace AwsWrapperDataProvider.Tests.Driver.Auth;
 
+[Collection(AwsCredentialsHandlerCollection.Name)]
 public class AwsCredentialsManagerTests : IDisposable
 {
     private static readonly IReadOnlyDictionary<string, string> EmptyProps = new Dictionary<string, string>();
@@ -129,6 +130,54 @@ public class AwsCredentialsManagerTests : IDisposable
         AwsCredentialsManager.SetCustomHandler((_, _) => credentials);
 
         Assert.Same(credentials, AwsCredentialsManager.GetCredentials(null, EmptyProps));
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task GetCredentialsIdentityAsync_WithNullCredentials_DoesNotThrow()
+    {
+        Assert.Equal(
+            await AwsCredentialsManager.GetCredentialsIdentityAsync(null),
+            await AwsCredentialsManager.GetCredentialsIdentityAsync(null));
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task GetCredentialsIdentityAsync_WithSameCredentials_IsStable()
+    {
+        Assert.Equal(
+            await AwsCredentialsManager.GetCredentialsIdentityAsync(new BasicAWSCredentials("access", "secret")),
+            await AwsCredentialsManager.GetCredentialsIdentityAsync(new BasicAWSCredentials("access", "secret")));
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task GetCredentialsIdentityAsync_WithDifferentSecretKey_Differs()
+    {
+        Assert.NotEqual(
+            await AwsCredentialsManager.GetCredentialsIdentityAsync(new BasicAWSCredentials("access", "secret")),
+            await AwsCredentialsManager.GetCredentialsIdentityAsync(new BasicAWSCredentials("access", "another-secret")));
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task GetCredentialsIdentityAsync_WithDifferentSessionToken_Differs()
+    {
+        Assert.NotEqual(
+            await AwsCredentialsManager.GetCredentialsIdentityAsync(new SessionAWSCredentials("access", "secret", "token")),
+            await AwsCredentialsManager.GetCredentialsIdentityAsync(new SessionAWSCredentials("access", "secret", "another-token")));
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task GetCredentialsIdentityAsync_DoesNotCarryTheCredentials()
+    {
+        string identity = await AwsCredentialsManager.GetCredentialsIdentityAsync(
+            new SessionAWSCredentials("an-access-key-id", "a-secret-access-key", "a-session-token"));
+
+        Assert.DoesNotContain("an-access-key-id", identity, StringComparison.Ordinal);
+        Assert.DoesNotContain("a-secret-access-key", identity, StringComparison.Ordinal);
+        Assert.DoesNotContain("a-session-token", identity, StringComparison.Ordinal);
     }
 
     public void Dispose()

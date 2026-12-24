@@ -121,21 +121,23 @@ public class IamAuthPlugin(IPluginService pluginService, Dictionary<string, stri
         string iamRegion = await this.regionUtils.GetRegionAsync(iamHostSpec, props, PropertyDefinition.IamRegion)
             ?? throw new Exception(Resources.IamAuthPlugin_CouldNotDetermineRegion);
 
-        string cacheKey = this.iamTokenUtility.GetCacheKey(iamUser, iamHost, iamPort, iamRegion);
+        credentials ??= AwsCredentialsManager.GetCredentials(iamHostSpec, props);
+        string cacheKey = this.iamTokenUtility.GetCacheKey(
+            iamUser, iamHost, iamPort, iamRegion, await AwsCredentialsManager.GetCredentialsIdentityAsync(credentials));
         int tokenExpirationSeconds = PropertyDefinition.IamExpiration.GetInt(props) ?? DefaultIamExpirationSeconds;
         (string token, bool isCachedToken) = await this.GetOrFetchTokenAsync(
-            props, iamHostSpec, iamUser, iamHost, iamPort, iamRegion, cacheKey, tokenExpirationSeconds, credentials, forceRefresh: false);
+            iamUser, iamHost, iamPort, iamRegion, cacheKey, tokenExpirationSeconds, credentials, forceRefresh: false);
 
         // When the target driver supports a native password provider, keep the token out of the
         // connection string (and therefore out of the driver's pool key) and instead register a
-        // durable provider keyed by the endpoint cache key. The driver fetches the current token
-        // from the shared IamTokenCache on each new physical connection, so token rotation no longer
+        // durable provider keyed by the cache key. The driver fetches the current token from the
+        // shared IamTokenCache on each new physical connection, so token rotation no longer
         // fragments the connection pool.
         bool useProvider = this.pluginService.TargetConnectionDialect?.SupportsPasswordProvider == true;
         if (useProvider)
         {
-            // Snapshot the properties so the background refresh delegate can re-resolve the consumer
-            // credentials on any future physical open.
+            // Snapshot the properties so the refresh delegate can re-resolve the consumer credentials
+            // on any future physical open.
             this.RegisterPasswordProvider(cacheKey, iamUser, iamHost, iamPort, iamRegion, tokenExpirationSeconds, new Dictionary<string, string>(props));
             props[PasswordProviderRegistry.ProviderKeyPropertyName] = cacheKey;
             PropertyDefinition.Password.Set(props, null);
@@ -156,11 +158,10 @@ public class IamAuthPlugin(IPluginService pluginService, Dictionary<string, stri
                 throw;
             }
 
-            // The cached token was rejected, so force a fresh one (overwriting the cache) and retry.
-            // Reuse the credentials resolved above for global endpoints; otherwise the fetch path
-            // re-resolves them.
+            // The cached token was rejected, so force a fresh one (overwriting the cache) and retry,
+            // signed by the same credentials the cache key names.
             (token, _) = await this.GetOrFetchTokenAsync(
-                props, iamHostSpec, iamUser, iamHost, iamPort, iamRegion, cacheKey, tokenExpirationSeconds, credentials, forceRefresh: true);
+                iamUser, iamHost, iamPort, iamRegion, cacheKey, tokenExpirationSeconds, credentials, forceRefresh: true);
 
             // For the provider path the registered delegate reads the refreshed token from the cache
             // on the next physical open, so only the legacy path needs to re-set the password here.
@@ -180,21 +181,20 @@ public class IamAuthPlugin(IPluginService pluginService, Dictionary<string, stri
     /// <paramref name="forceRefresh"/> so it never reuses the rejected cached token. Never writes to
     /// the connection properties — the caller decides whether the token goes into the connection
     /// string or is served via the registered provider.
+    /// <para>
+    /// The caller resolves <paramref name="credentials"/> and derives <paramref name="cacheKey"/>
+    /// from them, so a token read from or written to that key is always one those credentials signed.
+    /// </para>
     /// </summary>
     /// <returns>The current token and whether it came from the cache.</returns>
     private async Task<(string Token, bool WasCached)> GetOrFetchTokenAsync(
-        IReadOnlyDictionary<string, string> props, HostSpec iamHostSpec, string iamUser, string iamHost, int iamPort, string iamRegion, string cacheKey, int tokenExpirationSeconds, AWSCredentials? credentials, bool forceRefresh)
+        string iamUser, string iamHost, int iamPort, string iamRegion, string cacheKey, int tokenExpirationSeconds, AWSCredentials? credentials, bool forceRefresh)
     {
         if (!forceRefresh && IamTokenCache.TryGetValue(cacheKey, out string? cached) && cached != null)
         {
             Logger.LogTrace(Resources.IamAuthPlugin_UseCachedToken);
             return (cached, true);
         }
-
-        // Resolve the consumer-supplied credentials lazily, only when a token is actually generated,
-        // so a registered handler never runs on the cache-hit path. Reuse the credentials passed in
-        // (resolved earlier for global endpoints); otherwise resolve them now.
-        credentials ??= AwsCredentialsManager.GetCredentials(iamHostSpec, props);
 
         string token = await this.FetchTokenAsync(iamUser, iamHost, iamPort, iamRegion, credentials);
         IamTokenCache.Set(cacheKey, token, TimeSpan.FromSeconds(tokenExpirationSeconds));
@@ -207,6 +207,11 @@ public class IamAuthPlugin(IPluginService pluginService, Dictionary<string, stri
     /// <see cref="PasswordProviderRegistry"/>. The delegate serves the token from the shared
     /// <see cref="IamTokenCache"/> and only fetches a new token on a cache miss, so it is safe to be
     /// invoked by the target driver on any future physical connection open.
+    /// <para>
+    /// Every invocation re-resolves the consumer-supplied credentials and rebuilds the cache key from
+    /// them, so credentials that have changed since registration read and write their own entry
+    /// rather than one holding a token the previous credentials signed.
+    /// </para>
     /// </summary>
     private void RegisterPasswordProvider(string cacheKey, string iamUser, string iamHost, int iamPort, string iamRegion, int tokenExpirationSeconds, Dictionary<string, string> propsSnapshot)
     {
@@ -214,8 +219,14 @@ public class IamAuthPlugin(IPluginService pluginService, Dictionary<string, stri
         PasswordProviderRegistry.Register(
             cacheKey,
             new PasswordProviderRegistration(
-                async _ => (await this.GetOrFetchTokenAsync(
-                    propsSnapshot, iamHostSpec, iamUser, iamHost, iamPort, iamRegion, cacheKey, tokenExpirationSeconds, credentials: null, forceRefresh: false)).Token));
+                async _ =>
+                {
+                    AWSCredentials? credentials = AwsCredentialsManager.GetCredentials(iamHostSpec, propsSnapshot);
+                    string currentKey = this.iamTokenUtility.GetCacheKey(
+                        iamUser, iamHost, iamPort, iamRegion, await AwsCredentialsManager.GetCredentialsIdentityAsync(credentials));
+                    return (await this.GetOrFetchTokenAsync(
+                        iamUser, iamHost, iamPort, iamRegion, currentKey, tokenExpirationSeconds, credentials, forceRefresh: false)).Token;
+                }));
     }
 
     /// <summary>

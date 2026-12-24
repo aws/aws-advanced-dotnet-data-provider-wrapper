@@ -80,8 +80,8 @@ public class OktaAuthPluginTests
 
         this.mockTokenUtility = new Mock<ITokenUtility>();
         this.mockTokenUtility.Setup(
-            utility => utility.GetCacheKey(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<string>()))
-            .Returns((string user, string hostname, int port, string region) => CacheKey(user, hostname, port, region));
+            utility => utility.GetCacheKey(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<string>()))
+            .Returns((string user, string hostname, int port, string region, string idpIdentity) => CacheKey(user, hostname, port, region));
         this.mockTokenUtility.Setup(
             utility => utility.GenerateAuthenticationTokenAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<AWSCredentials?>()))
             .ReturnsAsync(() => this.iamTokenUtilityGeneratedToken);
@@ -177,8 +177,57 @@ public class OktaAuthPluginTests
         Assert.Equal("generated-token", await registration!.Provider(CancellationToken.None));
     }
 
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task OpenConnection_WithDifferentIdpPassword_UsesDifferentCacheKey()
+    {
+        List<string> identities = this.RecordIdpIdentities();
+        this.props[PropertyDefinition.DbUser.Name] = "db-user";
+
+        _ = await this.oktaAuthPlugin.OpenConnection(new HostSpec(Host, Port, HostRole.Writer, HostAvailability.Available), this.props, true, this.methodFunc, true);
+
+        this.props[PropertyDefinition.IdpPassword.Name] = "a-different-idp-password";
+        _ = await this.oktaAuthPlugin.OpenConnection(new HostSpec(Host, Port, HostRole.Writer, HostAvailability.Available), this.props, true, this.methodFunc, true);
+
+        Assert.Equal(2, identities.Count);
+        Assert.NotEqual(identities[0], identities[1]);
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task OpenConnection_WithSamePropsOnOtherIdpPlugin_UsesDifferentCacheKey()
+    {
+        List<string> identities = this.RecordIdpIdentities();
+        this.props[PropertyDefinition.DbUser.Name] = "db-user";
+        var federatedAuthPlugin = new FederatedAuthPlugin(
+            this.mockPluginService.Object, this.mockCredentialsProviderFactory.Object, this.mockTokenUtility.Object);
+
+        _ = await this.oktaAuthPlugin.OpenConnection(new HostSpec(Host, Port, HostRole.Writer, HostAvailability.Available), this.props, true, this.methodFunc, true);
+        _ = await federatedAuthPlugin.OpenConnection(new HostSpec(Host, Port, HostRole.Writer, HostAvailability.Available), this.props, true, this.methodFunc, true);
+
+        Assert.Equal(2, identities.Count);
+        Assert.NotEqual(identities[0], identities[1]);
+    }
+
     private static string CacheKey(string user, string hostname, int port, string region)
     {
         return $"{user}:{hostname}:{port}:{region}";
+    }
+
+    /// <summary>
+    /// Re-points the mocked token utility at a key that carries the identity it was handed, and
+    /// returns the list the identities are recorded in, in call order.
+    /// </summary>
+    private List<string> RecordIdpIdentities()
+    {
+        List<string> identities = [];
+        this.mockTokenUtility.Setup(
+            utility => utility.GetCacheKey(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<string>()))
+            .Returns((string user, string hostname, int port, string region, string idpIdentity) =>
+            {
+                identities.Add(idpIdentity);
+                return $"{CacheKey(user, hostname, port, region)}:{idpIdentity}";
+            });
+        return identities;
     }
 }

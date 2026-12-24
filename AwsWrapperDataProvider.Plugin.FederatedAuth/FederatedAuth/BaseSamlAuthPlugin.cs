@@ -162,7 +162,18 @@ public abstract partial class BaseSamlAuthPlugin : AbstractConnectionPlugin
             ?? throw new Exception(Resources.FederatedAuthPlugin_CouldNotDetermineRegion);
         string dbUser = PropertyDefinition.DbUser.GetString(props) ?? throw new Exception(Resources.FederatedAuthPlugin_DbUserNotProvided);
 
-        string cacheKey = this.tokenUtility.GetCacheKey(dbUser, host, port, region);
+        string idpIdentity = AuthCacheKey.Identity(
+            this.GetType().FullName,
+            PropertyDefinition.IdpEndpoint.GetString(props),
+            PropertyDefinition.IdpPort.GetString(props),
+            PropertyDefinition.RelayingPartyId.GetString(props),
+            PropertyDefinition.AppId.GetString(props),
+            PropertyDefinition.IdpUsername.GetString(props),
+            PropertyDefinition.IdpPassword.GetString(props),
+            PropertyDefinition.IamRoleArn.GetString(props),
+            PropertyDefinition.IamIdpArn.GetString(props));
+
+        string cacheKey = this.tokenUtility.GetCacheKey(dbUser, host, port, region, idpIdentity);
 
         // When the target driver supports a native password provider, keep the token out of the
         // connection string (and therefore out of the driver's pool key) and instead register a
@@ -256,7 +267,9 @@ public abstract partial class BaseSamlAuthPlugin : AbstractConnectionPlugin
     /// <see cref="PasswordProviderRegistry"/>. The delegate serves the token from this plugin's token
     /// cache and only generates a new token on a cache miss, so it is safe to be invoked by the
     /// target driver on any future physical connection open. It re-authenticates with the IdP using
-    /// the snapshot of the connection properties taken at registration time.
+    /// the snapshot of the connection properties taken at registration time, which is the same
+    /// snapshot the cache key identifies, so a refresh can only ever replace the entry with a token
+    /// the same login produced.
     /// </summary>
     private void RegisterPasswordProvider(string cacheKey, string host, int port, string region, string dbUser, Dictionary<string, string> propsSnapshot)
     {

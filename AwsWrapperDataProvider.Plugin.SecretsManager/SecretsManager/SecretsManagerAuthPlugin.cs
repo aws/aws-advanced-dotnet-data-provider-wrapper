@@ -32,6 +32,10 @@ public class SecretsManagerAuthPlugin : AbstractConnectionPlugin
 {
     public override IReadOnlySet<string> SubscribedMethods { get; } = new HashSet<string> { "DbConnection.Open", "DbConnection.OpenAsync", "DbConnection.ForceOpen" };
 
+    // Distinguishes these keys from those of the other authentication plugins, which register their
+    // password providers in the same process-wide PasswordProviderRegistry.
+    private const string CacheKeyScope = "secretsmanager";
+
     private static readonly MemoryCache SecretValueCache = new(new MemoryCacheOptions());
     private static readonly Dictionary<string, AmazonSecretsManagerClient> Clients = new();
 
@@ -39,11 +43,11 @@ public class SecretsManagerAuthPlugin : AbstractConnectionPlugin
     private readonly Dictionary<string, string> props;
     private readonly string secretId;
     private readonly string region;
-    private readonly string cacheKey;
     private readonly int secretValueExpirySecs;
     private readonly string usernameKey;
     private readonly string passwordKey;
     private readonly AmazonSecretsManagerClient client;
+    private readonly AWSCredentials? credentials;
 
     // Telemetry — counts each AWS Secrets Manager
     // GetSecretValue fetch; increment sits inside the "fetch credentials"
@@ -66,13 +70,13 @@ public class SecretsManagerAuthPlugin : AbstractConnectionPlugin
         this.usernameKey = PropertyDefinition.SecretsManagerSecretUsernameProperty.GetString(props) ?? "username";
         this.passwordKey = PropertyDefinition.SecretsManagerSecretPasswordProperty.GetString(props) ?? "password";
         this.secretValueExpirySecs = PropertyDefinition.SecretsManagerExpirationSecs.GetInt(props) ?? 870;
-        this.cacheKey = GetCacheKey(this.secretId, this.region);
 
         // Resolve consumer-supplied credentials (if a handler is registered). Secrets Manager access is
-        // scoped by secret/region rather than by database host, so no HostSpec is passed.
-        AWSCredentials? credentials = AwsCredentialsManager.GetCredentials(null, props);
+        // scoped by secret/region rather than by database host, so no HostSpec is passed. Held so the
+        // cache key can name them: see GetCacheKeyAsync.
+        this.credentials = AwsCredentialsManager.GetCredentials(null, props);
 
-        this.client = client ?? CreateClient(this.region, PropertyDefinition.SecretsManagerEndpoint.GetString(props) ?? string.Empty, credentials);
+        this.client = client ?? CreateClient(this.region, PropertyDefinition.SecretsManagerEndpoint.GetString(props) ?? string.Empty, this.credentials);
 
         this.fetchCredentialsCounter = pluginService.TelemetryFactory
             .CreateCounter("secretsManager.fetchCredentials.count");
@@ -123,9 +127,20 @@ public class SecretsManagerAuthPlugin : AbstractConnectionPlugin
 
     private SecretsManagerUtility.AwsRdsSecrets? secret;
 
-    private static string GetCacheKey(string secretId, string region)
+    /// <summary>
+    /// Builds the cache key for the secret value, naming the credentials the value was fetched with
+    /// alongside the secret itself: a cached value may only be served to a connection that would
+    /// fetch it again, which holds only when that connection reads the secret with the same
+    /// credentials. The credentials are named by a digest rather than carried, because the key is
+    /// written into the connection properties for the registered password provider.
+    /// </summary>
+    private async Task<string> GetCacheKeyAsync()
     {
-        return secretId + ":" + region;
+        return AuthCacheKey.Build(
+            CacheKeyScope,
+            this.region,
+            this.secretId,
+            await AwsCredentialsManager.GetCredentialsIdentityAsync(this.credentials));
     }
 
     public static void ClearCache()
@@ -146,7 +161,8 @@ public class SecretsManagerAuthPlugin : AbstractConnectionPlugin
 
     private async Task<DbConnection> ConnectInternal(HostSpec? hostSpec, Dictionary<string, string> props, ADONetDelegate<DbConnection> methodFunc)
     {
-        bool secretsWasFetched = await this.UpdateSecrets(false);
+        string cacheKey = await this.GetCacheKeyAsync();
+        bool secretsWasFetched = await this.UpdateSecrets(false, cacheKey);
 
         // When the target driver supports a native password provider, keep the password out of the
         // connection string (and therefore out of the driver's pool key) and instead register a
@@ -159,8 +175,8 @@ public class SecretsManagerAuthPlugin : AbstractConnectionPlugin
         this.ApplySecretToProperties(props, useProvider);
         if (useProvider)
         {
-            this.RegisterPasswordProvider();
-            props[PasswordProviderRegistry.ProviderKeyPropertyName] = this.cacheKey;
+            this.RegisterPasswordProvider(cacheKey);
+            props[PasswordProviderRegistry.ProviderKeyPropertyName] = cacheKey;
         }
 
         try
@@ -175,17 +191,17 @@ public class SecretsManagerAuthPlugin : AbstractConnectionPlugin
             }
 
             // should the token not work (login exception + is cached token), generate a new one and try again
-            await this.UpdateSecrets(true);
+            await this.UpdateSecrets(true, cacheKey);
             this.ApplySecretToProperties(props, useProvider);
             return await methodFunc();
         }
     }
 
-    private async Task<bool> UpdateSecrets(bool forceReFetch)
+    private async Task<bool> UpdateSecrets(bool forceReFetch, string cacheKey)
     {
         bool secretsWasFetched = false;
 
-        if (forceReFetch || !SecretValueCache.TryGetValue(this.cacheKey, out SecretsManagerUtility.AwsRdsSecrets? secret))
+        if (forceReFetch || !SecretValueCache.TryGetValue(cacheKey, out SecretsManagerUtility.AwsRdsSecrets? secret))
         {
             // Scope a "fetch credentials" Nested span around the AWS
             // Secrets Manager API call. The counter increment
@@ -210,7 +226,7 @@ public class SecretsManagerAuthPlugin : AbstractConnectionPlugin
                 fetchContext.CloseContext();
             }
 
-            SecretValueCache.Set(this.cacheKey, secret, TimeSpan.FromSeconds(this.secretValueExpirySecs));
+            SecretValueCache.Set(cacheKey, secret, TimeSpan.FromSeconds(this.secretValueExpirySecs));
             secretsWasFetched = true;
         }
 
@@ -240,18 +256,20 @@ public class SecretsManagerAuthPlugin : AbstractConnectionPlugin
     /// Registers a durable <see cref="WrapperPasswordProvider"/> for the secret in the
     /// <see cref="PasswordProviderRegistry"/>. The delegate serves the password from the shared
     /// secret cache and only re-fetches the secret on a cache miss, so it is safe to be invoked by
-    /// the target driver on any future physical connection open.
+    /// the target driver on any future physical connection open. The key names the credentials the
+    /// secret is read with, so a refresh can only ever replace the entry with a value those same
+    /// credentials fetched.
     /// </summary>
-    private void RegisterPasswordProvider()
+    private void RegisterPasswordProvider(string cacheKey)
     {
         PasswordProviderRegistry.Register(
-            this.cacheKey,
+            cacheKey,
             new PasswordProviderRegistration(
                 async _ =>
                 {
-                    if (!SecretValueCache.TryGetValue(this.cacheKey, out SecretsManagerUtility.AwsRdsSecrets? secret) || secret == null)
+                    if (!SecretValueCache.TryGetValue(cacheKey, out SecretsManagerUtility.AwsRdsSecrets? secret) || secret == null)
                     {
-                        await this.UpdateSecrets(true);
+                        await this.UpdateSecrets(true, cacheKey);
                         secret = this.secret;
                     }
 

@@ -13,8 +13,10 @@
 // limitations under the License.
 
 using System.Data.Common;
+using Amazon.Runtime;
 using Amazon.SecretsManager;
 using Amazon.SecretsManager.Model;
+using AwsWrapperDataProvider.Authentication;
 using AwsWrapperDataProvider.Driver;
 using AwsWrapperDataProvider.Driver.Auth;
 using AwsWrapperDataProvider.Driver.HostInfo;
@@ -23,11 +25,15 @@ using AwsWrapperDataProvider.Driver.TargetConnectionDialects;
 using AwsWrapperDataProvider.Driver.Utils;
 using AwsWrapperDataProvider.Driver.Utils.Telemetry;
 using AwsWrapperDataProvider.Plugin.SecretsManager.SecretsManager;
+using AwsWrapperDataProvider.Tests.Driver.Auth;
 using Moq;
 
 namespace AwsWrapperDataProvider.Tests.Driver.Plugins;
 
-public class SecretsManagerAuthPluginTests
+// Shares a collection with the other classes that register a process-global credentials handler, so
+// one class's handler can never be in force while another reads it.
+[Collection(AwsCredentialsHandlerCollection.Name)]
+public class SecretsManagerAuthPluginTests : IDisposable
 {
     private static readonly string Region = "us-east-2";
     private static readonly string Host = $"fake.host.{Region}.rds.amazonaws.com";
@@ -47,6 +53,7 @@ public class SecretsManagerAuthPluginTests
 
     public SecretsManagerAuthPluginTests()
     {
+        AwsCredentialsManager.ResetCustomHandler();
         this.mockPluginService = new Mock<IPluginService>();
         this.mockSecretsManagerClient = new Mock<AmazonSecretsManagerClient>(Mock.Of<Amazon.Runtime.AWSCredentials>(), new AmazonSecretsManagerConfig { RegionEndpoint = Amazon.RegionEndpoint.USEast1 });
 
@@ -79,6 +86,12 @@ public class SecretsManagerAuthPluginTests
         PasswordProviderRegistry.Clear();
     }
 
+    public void Dispose()
+    {
+        AwsCredentialsManager.ResetCustomHandler();
+        GC.SuppressFinalize(this);
+    }
+
     [Fact]
     [Trait("Category", "Unit")]
     public async Task OpenConnection_WithNoCachedSecret_FetchesSecret()
@@ -108,8 +121,10 @@ public class SecretsManagerAuthPluginTests
         Assert.Equal("test-user", this.props[PropertyDefinition.User.Name]);
         Assert.False(this.props.ContainsKey(PropertyDefinition.Password.Name));
 
-        // A provider keyed by "<secretId>:<region>" was registered and serves the password.
-        string cacheKey = $"{SecretId}:{Region}";
+        // A provider keyed by the secret, its region and the credentials the secret is read with was
+        // registered, and serves the password.
+        string cacheKey = AuthCacheKey.Build(
+            "secretsmanager", Region, SecretId, await AwsCredentialsManager.GetCredentialsIdentityAsync(null));
         Assert.Equal(cacheKey, this.props[PasswordProviderRegistry.ProviderKeyPropertyName]);
         Assert.True(PasswordProviderRegistry.TryGet(cacheKey, out var registration));
         Assert.NotNull(registration);
@@ -278,5 +293,34 @@ public class SecretsManagerAuthPluginTests
 
         Assert.Equal("foo", testProps[PropertyDefinition.User.Name]);
         Assert.Equal("bar", testProps[PropertyDefinition.Password.Name]);
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task OpenConnection_WithOtherCredentials_DoesNotServeSecretFetchedWithTheFirst()
+    {
+        var first = new BasicAWSCredentials("access", "secret-of-the-first");
+        var second = new BasicAWSCredentials("access", "secret-of-the-second");
+
+        AwsCredentialsManager.SetCustomHandler((_, _) => first);
+        _ = await this.NewPluginForCurrentCredentials().OpenConnection(
+            new HostSpec(Host, Port, HostRole.Writer, HostAvailability.Available), this.props, true, this.methodFunc, true);
+
+        AwsCredentialsManager.SetCustomHandler((_, _) => second);
+        _ = await this.NewPluginForCurrentCredentials().OpenConnection(
+            new HostSpec(Host, Port, HostRole.Writer, HostAvailability.Available), this.props, true, this.methodFunc, true);
+
+        this.mockSecretsManagerClient.Verify(
+            client => client.GetSecretValueAsync(It.IsAny<GetSecretValueRequest>(), It.IsAny<CancellationToken>()),
+            Times.Exactly(2));
+    }
+
+    /// <summary>
+    /// Builds a plugin over the shared mocked client. The plugin resolves the credentials handler in
+    /// its constructor, so each set of credentials needs its own instance.
+    /// </summary>
+    private SecretsManagerAuthPlugin NewPluginForCurrentCredentials()
+    {
+        return new SecretsManagerAuthPlugin(this.mockPluginService.Object, this.props, this.mockSecretsManagerClient.Object);
     }
 }
